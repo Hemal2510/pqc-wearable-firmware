@@ -2,6 +2,7 @@
 #include <zephyr/logging/log.h>
 
 #include "tasks.h"
+#include "gpio_manager.h"
 
 LOG_MODULE_REGISTER(main_module, LOG_LEVEL_INF);
 
@@ -9,6 +10,7 @@ int main(void)
 {
     LOG_INF("PQC Wearable Firmware Booting");
 
+    gpio_manager_init();
     start_tasks();
 
     return 0;

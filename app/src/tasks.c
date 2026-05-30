@@ -3,6 +3,9 @@
 #include "tasks.h"
 
 LOG_MODULE_REGISTER(tasks_module, LOG_LEVEL_INF);
+K_MUTEX_DEFINE(counter_mutex);
+
+static int shared_counter = 0;
 
 
 /* Thread stacks */
@@ -21,7 +24,13 @@ void thread1_function(void *arg1, void *arg2, void *arg3)
 {
     while (1)
     {
-        LOG_INF("Thread 1 running");
+        k_mutex_lock(&counter_mutex, K_FOREVER);
+
+        shared_counter++;
+
+        LOG_INF("Thread 1: counter = %d", shared_counter);
+
+        k_mutex_unlock(&counter_mutex);
         k_sleep(K_SECONDS(2));
     }
 }
@@ -30,7 +39,13 @@ void thread2_function(void *arg1, void *arg2, void *arg3)
 {
     while (1)
     {
-        LOG_INF("Thread 2 running");
+        k_mutex_lock(&counter_mutex, K_FOREVER);
+
+        shared_counter++;
+
+        LOG_INF("Thread 2: counter = %d", shared_counter);
+
+        k_mutex_unlock(&counter_mutex);
         k_sleep(K_SECONDS(5));
     }
 }
