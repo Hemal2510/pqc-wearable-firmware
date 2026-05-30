@@ -10,4 +10,5 @@ target_sources(app PRIVATE
     src/main.c
     src/tasks.c
     src/gpio_manager.c
+    src/uart_manager.c
 )
