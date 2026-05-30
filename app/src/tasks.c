@@ -3,7 +3,57 @@
 
 #include "tasks.h"
 
+/* Thread stacks */
+
+K_THREAD_STACK_DEFINE(thread1_stack, 1024);
+K_THREAD_STACK_DEFINE(thread2_stack, 1024);
+
+/* Thread control blocks */
+
+static struct k_thread thread1_data;
+static struct k_thread thread2_data;
+
+/* Thread functions */
+
+void thread1_function(void *arg1, void *arg2, void *arg3)
+{
+    while (1)
+    {
+        printk("[Thread 1] Running every 2 seconds\n");
+        k_sleep(K_SECONDS(2));
+    }
+}
+
+void thread2_function(void *arg1, void *arg2, void *arg3)
+{
+    while (1)
+    {
+        printk("[Thread 2] Running every 5 seconds\n");
+        k_sleep(K_SECONDS(5));
+    }
+}
+
 void start_tasks(void)
 {
-    printk("Task system initialized\n");
+    k_thread_create(
+        &thread1_data,
+        thread1_stack,
+        K_THREAD_STACK_SIZEOF(thread1_stack),
+        thread1_function,
+        NULL, NULL, NULL,
+        5,
+        0,
+        K_NO_WAIT
+    );
+
+    k_thread_create(
+        &thread2_data,
+        thread2_stack,
+        K_THREAD_STACK_SIZEOF(thread2_stack),
+        thread2_function,
+        NULL, NULL, NULL,
+        5,
+        0,
+        K_NO_WAIT
+    );
 }
