@@ -1,11 +1,13 @@
-
 #include <zephyr/kernel.h>
-#include <zephyr/sys/printk.h>
+#include <zephyr/logging/log.h>
+
 #include "tasks.h"
+
+LOG_MODULE_REGISTER(main_module, LOG_LEVEL_INF);
 
 int main(void)
 {
-    printk("PQC Wearable Firmware Booting...\n");
+    LOG_INF("PQC Wearable Firmware Booting");
 
     start_tasks();
 

@@ -1,7 +1,9 @@
 #include <zephyr/kernel.h>
-#include <zephyr/sys/printk.h>
-
+#include <zephyr/logging/log.h>
 #include "tasks.h"
+
+LOG_MODULE_REGISTER(tasks_module, LOG_LEVEL_INF);
+
 
 /* Thread stacks */
 
@@ -19,7 +21,7 @@ void thread1_function(void *arg1, void *arg2, void *arg3)
 {
     while (1)
     {
-        printk("[Thread 1] Running every 2 seconds\n");
+        LOG_INF("Thread 1 running");
         k_sleep(K_SECONDS(2));
     }
 }
@@ -28,7 +30,7 @@ void thread2_function(void *arg1, void *arg2, void *arg3)
 {
     while (1)
     {
-        printk("[Thread 2] Running every 5 seconds\n");
+        LOG_INF("Thread 2 running");
         k_sleep(K_SECONDS(5));
     }
 }
