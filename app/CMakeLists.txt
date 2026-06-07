@@ -12,4 +12,5 @@ target_sources(app PRIVATE
     src/gpio_manager.c
     src/uart_manager.c
     src/spi_manager.c
+    src/i2c_manager.c
 )
