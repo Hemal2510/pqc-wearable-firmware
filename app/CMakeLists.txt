@@ -13,4 +13,5 @@ target_sources(app PRIVATE
     src/uart_manager.c
     src/spi_manager.c
     src/i2c_manager.c
+    src/interrupt_manager.c
 )
