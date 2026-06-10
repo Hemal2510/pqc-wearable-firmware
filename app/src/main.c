@@ -7,6 +7,7 @@
 #include "uart_manager.h"
 #include "i2c_manager.h"
 #include "interrupt_manager.h"
+#include "timer_manager.h"
 
 LOG_MODULE_REGISTER(main_module, LOG_LEVEL_INF);
 
@@ -24,6 +25,8 @@ int main(void)
     start_tasks();
 
     interrupt_manager_init();
+
+    timer_manager_init();
 
     return 0;
 }
