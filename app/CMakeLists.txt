@@ -15,4 +15,5 @@ target_sources(app PRIVATE
     src/i2c_manager.c
     src/interrupt_manager.c
     src/timer_manager.c
+    src/ble_manager.c
 )
