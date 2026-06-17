@@ -11,6 +11,7 @@
 #include "ble_manager.h"
 #include "sensor_manager.h"
 #include "crypto_manager.h"
+#include "max30102.h"
 LOG_MODULE_REGISTER(main_module, LOG_LEVEL_INF);
 
 int main(void)
