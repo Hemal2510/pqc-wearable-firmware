@@ -6,25 +6,13 @@
 
 / {
     aliases {
-        /* MAX30102 interrupt pin alias */
-        max30102-int = &max30102_int;
-    };
-
-    /* GPIO interrupt pin for MAX30102 */
-    max30102_pins {
-        compatible = "gpio-keys";
-
-        max30102_int: max30102_int {
-            gpios = <&gpio0 28 GPIO_ACTIVE_LOW>;
-            label = "MAX30102 Interrupt";
-        };
+        led0 = &led0;
     };
 };
 
-/* I2C bus — MAX30102 connected here */
 &arduino_i2c {
     status = "okay";
-    clock-frequency = <I2C_BITRATE_FAST>; /* 400kHz */
+    clock-frequency = <I2C_BITRATE_FAST>;
 
     max30102: max30102@57 {
         compatible = "maxim,max30102";
@@ -33,7 +21,6 @@
     };
 };
 
-/* SPI bus — FPGA connected here */
 &arduino_spi {
     status = "okay";
     cs-gpios = <&gpio0 11 GPIO_ACTIVE_LOW>;
@@ -41,7 +28,7 @@
     fpga_accelerator: fpga@0 {
         compatible = "vnd,spi-device";
         reg = <0>;
-        spi-max-frequency = <8000000>; /* 8MHz */
+        spi-max-frequency = <8000000>;
         label = "FPGA NTT Accelerator";
     };
 };
