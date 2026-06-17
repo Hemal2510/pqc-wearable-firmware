@@ -16,4 +16,6 @@ target_sources(app PRIVATE
     src/interrupt_manager.c
     src/timer_manager.c
     src/ble_manager.c
+    src/sensor_manager.c
+    src/crypto_manager.c
 )

@@ -9,7 +9,8 @@
 #include "interrupt_manager.h"
 #include "timer_manager.h"
 #include "ble_manager.h"
-
+#include "sensor_manager.h"
+#include "crypto_manager.h"
 LOG_MODULE_REGISTER(main_module, LOG_LEVEL_INF);
 
 int main(void)
@@ -30,9 +31,15 @@ int main(void)
     i2c_manager_init();
     i2c_scan_bus();
 
+    sensor_manager_init();
+
+    crypto_manager_init();
+
     interrupt_manager_init();
 
     timer_manager_init();
+
+    
 
     /* BLE Initialization */
     err = ble_manager_init();
