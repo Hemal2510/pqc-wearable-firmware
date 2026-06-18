@@ -9,24 +9,28 @@
 
 LOG_MODULE_REGISTER(interrupt_manager, LOG_LEVEL_INF);
 
-/* ─── Semaphore ──────────────────────────── */
-/* Initial count = 0 (no data yet)           */
-/* Max count = 1 (one pending read at a time)*/
+/* ─── Semaphores ─────────────────────────── */
 static K_SEM_DEFINE(max30102_data_sem, 0, 1);
+static K_SEM_DEFINE(fpga_done_sem,     0, 1);
 
-/* ─── Interrupt Callback ─────────────────── */
+/* ─── MAX30102 Callback ───────────────────── */
 static void max30102_int_callback(
     const struct device *dev,
     struct gpio_callback *cb,
     uint32_t pins)
 {
-    /* Step 1 — clear interrupt on MAX30102   */
-    /* this reads status register             */
-    /* sets data_ready_flag inside max30102.c */
     max30102_clear_interrupt();
-
-    /* Step 2 — wake up sensor task */
     k_sem_give(&max30102_data_sem);
+}
+
+/* ─── FPGA DONE Callback ─────────────────── */
+static void fpga_done_callback(
+    const struct device *dev,
+    struct gpio_callback *cb,
+    uint32_t pins)
+{
+    LOG_INF("FPGA NTT computation done");
+    k_sem_give(&fpga_done_sem);
 }
 
 /* ─── Init ───────────────────────────────── */
@@ -34,14 +38,21 @@ int interrupt_manager_init(void)
 {
     LOG_INF("Initializing Interrupt Manager...");
 
-    /* Register our callback with gpio_manager */
+    /* ── MAX30102 ── */
     gpio_manager_register_max30102_callback(
         max30102_int_callback);
 
-    /* Enable the interrupt pin */
     gpio_manager_enable_max30102_int();
 
     LOG_INF("MAX30102 interrupt configured");
+
+    /* ── FPGA DONE ── */
+    gpio_manager_register_fpga_callback(
+        fpga_done_callback);
+
+    gpio_manager_enable_fpga_int();
+
+    LOG_INF("FPGA DONE interrupt configured");
 
     return 0;
 }
@@ -50,4 +61,9 @@ int interrupt_manager_init(void)
 struct k_sem *interrupt_manager_get_sem(void)
 {
     return &max30102_data_sem;
+}
+
+struct k_sem *interrupt_manager_get_fpga_sem(void)
+{
+    return &fpga_done_sem;
 }

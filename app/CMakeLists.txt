@@ -19,4 +19,6 @@ target_sources(app PRIVATE
     src/sensor_manager.c
     src/crypto_manager.c
     src/max30102.c
+    src/fpga_bridge.c
+    src/ntt_accelerator.c
 )

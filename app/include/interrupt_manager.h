@@ -5,7 +5,10 @@
 
 int interrupt_manager_init(void);
 
-/* sensor_task calls this to wait for data */
+/* sensor_task calls this to wait for MAX30102 data */
 struct k_sem *interrupt_manager_get_sem(void);
+
+/* ntt_accelerator calls this to wait for FPGA done */
+struct k_sem *interrupt_manager_get_fpga_sem(void);
 
 #endif
