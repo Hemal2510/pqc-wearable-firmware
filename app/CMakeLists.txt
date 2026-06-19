@@ -21,4 +21,5 @@ target_sources(app PRIVATE
     src/max30102.c
     src/fpga_bridge.c
     src/ntt_accelerator.c
+    src/nvs_manager.c
 )
