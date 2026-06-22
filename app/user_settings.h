@@ -74,6 +74,9 @@
 /* ─── DTLS 1.3 Cookie ────────────────────── */
 #define WOLFSSL_SEND_HRR_COOKIE
 
+
+#define WOLFSSL_MLDSA_SIGNING
+
 /* ─── Debugging ──────────────────────────── */
 #ifdef CONFIG_LOG
     #define WOLFSSL_LOG_PRINTF
