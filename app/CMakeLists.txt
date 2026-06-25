@@ -37,6 +37,7 @@ target_sources(app PRIVATE
     src/fpga_bridge.c
     src/ntt_accelerator.c
     src/nvs_manager.c
+    src/dtls_transport.c
 
     # ─── wolfSSL Crypto Core ──────────────
     ${WOLFSSL_DIR}/wolfcrypt/src/wc_mlkem.c

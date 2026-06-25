@@ -117,3 +117,14 @@ void ble_manager_notify_status(const char *status)
 
     LOG_INF("Notification sent: %s", pqc_status);
 }
+
+int ble_manager_send_data(const uint8_t *data,
+                          uint16_t       len)
+{
+    ARG_UNUSED(data);
+    ARG_UNUSED(len);
+
+    /* TODO: implement real BLE data send */
+    LOG_INF("BLE send: %d bytes", len);
+    return 0;
+}
