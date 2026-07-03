@@ -10,8 +10,8 @@
 #include <wolfssl/wolfcrypt/wc_mlkem.h>
 #include <wolfssl/wolfcrypt/wc_mldsa.h>
 #include <wolfssl/wolfcrypt/random.h>
-#include <wolfssl/wolfcrypt/aes.h>
-#include <wolfssl/ssl.h>
+
+
 
 LOG_MODULE_REGISTER(crypto_manager, LOG_LEVEL_INF);
 
@@ -24,9 +24,10 @@ static MlKemKey     kyber_key;
 static wc_MlDsaKey  dsa_key;
 
 /* ─── Key Buffers ────────────────────────── */
-static uint8_t kyber_pk[KYBER768_PUBLIC_KEY_SIZE];
-static uint8_t kyber_sk[KYBER768_PRIVATE_KEY_SIZE];
-static uint8_t server_pk[KYBER768_PUBLIC_KEY_SIZE];
+static uint8_t kyber_pk[WC_ML_KEM_768_PUBLIC_KEY_SIZE];
+static uint8_t kyber_sk[WC_ML_KEM_768_PRIVATE_KEY_SIZE];
+static uint8_t server_pk[WC_ML_KEM_768_PUBLIC_KEY_SIZE];
+
 
 /* ─── Device State ───────────────────────── */
 static uint32_t device_id;
@@ -183,7 +184,7 @@ int crypto_manager_init(void)
 
     crypto_status = CRYPTO_IDLE;
 
-    wolfSSL_Init();
+    
 
     ret = wc_InitRng(&rng);
     if (ret != 0)
@@ -245,7 +246,7 @@ int crypto_manager_encrypt_sensor_data(
     crypto_packet_t     *packet)
 {
     int ret;
-    uint8_t shared_secret[KYBER768_SS_SIZE];
+    uint8_t shared_secret[KYBER_SS_SZ];
 
     if (!server_pk_loaded)
     {
@@ -328,7 +329,7 @@ error:
 int crypto_manager_sign_packet(crypto_packet_t *packet)
 {
     int ret;
-    word32 sig_len = MLDSA65_SIG_SIZE;
+    word32 sig_len = WC_MLDSA_65_SIG_SIZE;
 
     uint8_t to_sign[28];
     memset(to_sign, 0, sizeof(to_sign));

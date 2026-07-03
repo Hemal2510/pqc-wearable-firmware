@@ -169,50 +169,6 @@ int nvs_manager_load_kyber_sk(uint8_t *sk,
     return 0;
 }
 
-/* ─── Session Ticket ─────────────────────── */
-int nvs_manager_save_session_ticket(const uint8_t *ticket,
-                                     size_t len)
-{
-    int ret = nvs_write(&fs,
-                        NVS_ID_SESSION_TICKET,
-                        ticket,
-                        len);
-    if (ret < 0)
-    {
-        LOG_ERR("Failed to save session ticket");
-        return ret;
-    }
-
-    LOG_INF("Session ticket saved (%d bytes)", len);
-    return 0;
-}
-
-int nvs_manager_load_session_ticket(uint8_t *ticket,
-                                     size_t len)
-{
-    int ret = nvs_read(&fs,
-                       NVS_ID_SESSION_TICKET,
-                       ticket,
-                       len);
-    if (ret < 0)
-    {
-        LOG_ERR("Failed to load session ticket");
-        return ret;
-    }
-
-    LOG_INF("Session ticket loaded (%d bytes)", len);
-    return 0;
-}
-
-bool nvs_manager_has_session_ticket(void)
-{
-    uint8_t dummy[1];
-    int ret = nvs_read(&fs,
-                       NVS_ID_SESSION_TICKET,
-                       dummy,
-                       sizeof(dummy));
-    return (ret > 0);
-}
 
 /* ─── Sequence Number ────────────────────── */
 int nvs_manager_save_seq_number(uint32_t seq)
@@ -314,7 +270,6 @@ int nvs_manager_clear_all(void)
     nvs_delete(&fs, NVS_ID_DEVICE_ID);
     nvs_delete(&fs, NVS_ID_KYBER_PK);
     nvs_delete(&fs, NVS_ID_KYBER_SK);
-    nvs_delete(&fs, NVS_ID_SESSION_TICKET);
     nvs_delete(&fs, NVS_ID_SEQ_NUMBER);
     nvs_delete(&fs, NVS_ID_SERVER_PK);
 
