@@ -67,3 +67,11 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+
+# wolfSSL is vendored/external, not tracked as part of this repo
+wolfssl/
+
+# FPGA — generated/derived files, not source
+fpga/**/barrett_vectors.txt
+fpga/**/*.vvp
