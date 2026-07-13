@@ -73,5 +73,5 @@ Testing/
 wolfssl/
 
 # FPGA — generated/derived files, not source
-fpga/**/barrett_vectors.txt
+fpga/**/*_vectors.txt
 fpga/**/*.vvp

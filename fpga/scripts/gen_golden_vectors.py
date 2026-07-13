@@ -1,28 +1,67 @@
 #!/usr/bin/env python3
+"""
+gen_golden_vectors.py
+
+Generates known-correct (input, expected_output) pairs for the NTT
+accelerator RTL modules, using plain Python as the reference ("golden")
+implementation. These vectors are what the Verilog testbenches simulate
+against -- if the RTL output doesn't match this file, the RTL is wrong,
+not the other way around.
+
+Currently generates vectors for: barrett_reduce (mod-q reduction),
+mod_mult (a*b mod q for two 12-bit coefficients)
+
+Usage:
+    python3 gen_golden_vectors.py
+
+Output:
+    barrett_vectors.txt  -- one "x expected_r" pair per line, decimal
+    mod_mult_vectors.txt -- one "a b expected_r" triple per line, decimal
+"""
+
 import random
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
 Q = 3329
-PROD_WIDTH = 24
-MAX_PROD = (1 << PROD_WIDTH) - 1
+PROD_WIDTH = 24          # unreduced product width (2 x 12-bit inputs)
+MAX_PROD = (1 << PROD_WIDTH) - 1   # 2^24 - 1
 
 def golden_reduce(x: int) -> int:
+    """Reference mod-q reduction. This is the ground truth."""
     return x % Q
 
 def generate_vectors(num_random=200):
     vectors = []
-    directed = [0, 1, Q - 1, Q, Q + 1, 2 * Q - 1, 2 * Q,
-                (Q - 1) * (Q - 1), MAX_PROD, MAX_PROD - 1]
+
+    # --- Directed / edge-case vectors first ---
+    directed = [
+        0,                      # trivial zero
+        1,
+        Q - 1,                  # just below modulus
+        Q,                      # exactly modulus -> should reduce to 0
+        Q + 1,                  # just above modulus
+        2 * Q - 1,
+        2 * Q,
+        (Q - 1) * (Q - 1),      # largest possible product of two valid coefficients
+        MAX_PROD,               # absolute max input the hardware could see
+        MAX_PROD - 1,
+    ]
     for x in directed:
         vectors.append((x, golden_reduce(x)))
 
-    random.seed(42)
+    # --- Random coverage across the full input range ---
+    random.seed(42)  # fixed seed: reproducible test vectors across runs
     for _ in range(num_random):
         x = random.randint(0, MAX_PROD)
         vectors.append((x, golden_reduce(x)))
 
+    # --- Random products of two valid 12-bit coefficients ---
+    # This is the *realistic* input distribution: barrett_reduce will
+    # actually only ever see x = a*b where a,b are themselves already
+    # reduced mod Q (i.e. a,b < Q). Pure random 24-bit values above
+    # cover the full input space, but this set matches real usage.
     for _ in range(num_random):
         a = random.randint(0, Q - 1)
         b = random.randint(0, Q - 1)
@@ -39,9 +78,54 @@ def write_vectors(vectors, path=None):
             f.write(f"{x} {r}\n")
     print(f"Wrote {len(vectors)} vectors to {path}")
 
+def generate_mod_mult_vectors(num_random=200):
+    """Vectors for mod_mult: (a, b, (a*b) mod Q), a and b already in [0, Q-1]."""
+    vectors = []
+
+    # --- Directed / edge-case vectors ---
+    directed = [
+        (0, 0),
+        (0, Q - 1),
+        (Q - 1, 0),
+        (1, 1),
+        (Q - 1, Q - 1),          # largest possible product -- stresses barrett_reduce's upper range
+        (Q - 1, 1),
+        (1, Q - 1),
+        (Q // 2, Q // 2),        # roughly mid-range
+        (1663, 1667),            # two arbitrary close-to-half values
+    ]
+    for a, b in directed:
+        vectors.append((a, b, golden_reduce(a * b)))
+
+    # --- Random coverage ---
+    random.seed(123)  # different seed than barrett's own random set, for independent coverage
+    for _ in range(num_random):
+        a = random.randint(0, Q - 1)
+        b = random.randint(0, Q - 1)
+        vectors.append((a, b, golden_reduce(a * b)))
+
+    return vectors
+
+def write_mod_mult_vectors(vectors, path=None):
+    if path is None:
+        path = SCRIPT_DIR / "mod_mult_vectors.txt"
+    with open(path, "w") as f:
+        for a, b, r in vectors:
+            f.write(f"{a} {b} {r}\n")
+    print(f"Wrote {len(vectors)} vectors to {path}")
+
 if __name__ == "__main__":
     vectors = generate_vectors()
     write_vectors(vectors)
-    print("\nFirst 10 vectors (x -> x mod 3329):")
+
+    # Sanity print of the first few, so you can eyeball them
+    print("\nFirst 10 barrett vectors (x -> x mod 3329):")
     for x, r in vectors[:10]:
         print(f"  {x:>8} -> {r}")
+
+    mm_vectors = generate_mod_mult_vectors()
+    write_mod_mult_vectors(mm_vectors)
+
+    print("\nFirst 10 mod_mult vectors (a, b -> a*b mod 3329):")
+    for a, b, r in mm_vectors[:10]:
+        print(f"  ({a:>4}, {b:>4}) -> {r}")
