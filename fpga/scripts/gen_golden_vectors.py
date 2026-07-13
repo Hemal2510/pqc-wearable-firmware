@@ -114,6 +114,84 @@ def write_mod_mult_vectors(vectors, path=None):
             f.write(f"{a} {b} {r}\n")
     print(f"Wrote {len(vectors)} vectors to {path}")
 
+def generate_mod_add_vectors(num_random=200):
+    """Vectors for mod_add: (a, b, (a+b) mod Q)."""
+    vectors = []
+    directed = [
+        (0, 0), (0, Q - 1), (Q - 1, 0), (Q - 1, Q - 1),  # max sum, tests the correction path
+        (1, 1), (Q - 1, 1), (1, Q - 1),
+    ]
+    for a, b in directed:
+        vectors.append((a, b, (a + b) % Q))
+
+    random.seed(7)
+    for _ in range(num_random):
+        a = random.randint(0, Q - 1)
+        b = random.randint(0, Q - 1)
+        vectors.append((a, b, (a + b) % Q))
+    return vectors
+
+def generate_mod_sub_vectors(num_random=200):
+    """Vectors for mod_sub: (a, b, (a-b) mod Q)."""
+    vectors = []
+    directed = [
+        (0, 0), (0, Q - 1),        # a < b, tests the wraparound path
+        (Q - 1, 0), (Q - 1, Q - 1),
+        (1, 1), (5, 3000),          # a << b
+    ]
+    for a, b in directed:
+        vectors.append((a, b, (a - b) % Q))
+
+    random.seed(11)
+    for _ in range(num_random):
+        a = random.randint(0, Q - 1)
+        b = random.randint(0, Q - 1)
+        vectors.append((a, b, (a - b) % Q))
+    return vectors
+
+def generate_butterfly_vectors(num_random=200):
+    """Vectors for butterfly: (a, b, w, expected_a_out, expected_b_out)."""
+    vectors = []
+
+    def golden_butterfly(a, b, w):
+        b_tw = (b * w) % Q
+        a_out = (a + b_tw) % Q
+        b_out = (a - b_tw) % Q
+        return a_out, b_out
+
+    directed = [
+        (0, 0, 0), (0, 0, 1), (1, 1, 1),
+        (Q - 1, Q - 1, Q - 1),
+        (Q - 1, 0, 1), (0, Q - 1, Q - 1),
+    ]
+    for a, b, w in directed:
+        a_out, b_out = golden_butterfly(a, b, w)
+        vectors.append((a, b, w, a_out, b_out))
+
+    random.seed(99)
+    for _ in range(num_random):
+        a = random.randint(0, Q - 1)
+        b = random.randint(0, Q - 1)
+        w = random.randint(0, Q - 1)
+        a_out, b_out = golden_butterfly(a, b, w)
+        vectors.append((a, b, w, a_out, b_out))
+
+    return vectors
+
+def write_pair_vectors(vectors, filename):
+    path = SCRIPT_DIR / filename
+    with open(path, "w") as f:
+        for a, b, r in vectors:
+            f.write(f"{a} {b} {r}\n")
+    print(f"Wrote {len(vectors)} vectors to {path}")
+
+def write_butterfly_vectors(vectors, filename="butterfly_vectors.txt"):
+    path = SCRIPT_DIR / filename
+    with open(path, "w") as f:
+        for a, b, w, a_out, b_out in vectors:
+            f.write(f"{a} {b} {w} {a_out} {b_out}\n")
+    print(f"Wrote {len(vectors)} vectors to {path}")
+
 if __name__ == "__main__":
     vectors = generate_vectors()
     write_vectors(vectors)
@@ -125,7 +203,18 @@ if __name__ == "__main__":
 
     mm_vectors = generate_mod_mult_vectors()
     write_mod_mult_vectors(mm_vectors)
-
     print("\nFirst 10 mod_mult vectors (a, b -> a*b mod 3329):")
     for a, b, r in mm_vectors[:10]:
         print(f"  ({a:>4}, {b:>4}) -> {r}")
+
+    add_vectors = generate_mod_add_vectors()
+    write_pair_vectors(add_vectors, "mod_add_vectors.txt")
+
+    sub_vectors = generate_mod_sub_vectors()
+    write_pair_vectors(sub_vectors, "mod_sub_vectors.txt")
+
+    bf_vectors = generate_butterfly_vectors()
+    write_butterfly_vectors(bf_vectors)
+    print("\nFirst 5 butterfly vectors (a, b, w -> a_out, b_out):")
+    for a, b, w, a_out, b_out in bf_vectors[:5]:
+        print(f"  ({a:>4}, {b:>4}, {w:>4}) -> ({a_out}, {b_out})")
