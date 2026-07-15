@@ -192,6 +192,30 @@ def write_butterfly_vectors(vectors, filename="butterfly_vectors.txt"):
             f.write(f"{a} {b} {w} {a_out} {b_out}\n")
     print(f"Wrote {len(vectors)} vectors to {path}")
 
+def generate_twiddle_vectors():
+    """Vectors for twiddle_rom: (addr, expected_zeta_value), addr = 0..127."""
+    ZETA = 17
+
+    def bitrev7(x):
+        result = 0
+        for i in range(7):
+            if x & (1 << i):
+                result |= 1 << (6 - i)
+        return result
+
+    vectors = []
+    for addr in range(128):
+        expected = pow(ZETA, bitrev7(addr), Q)
+        vectors.append((addr, expected))
+    return vectors
+
+def write_twiddle_vectors(vectors, filename="twiddle_vectors.txt"):
+    path = SCRIPT_DIR / filename
+    with open(path, "w") as f:
+        for addr, r in vectors:
+            f.write(f"{addr} {r}\n")
+    print(f"Wrote {len(vectors)} vectors to {path}")
+
 if __name__ == "__main__":
     vectors = generate_vectors()
     write_vectors(vectors)
@@ -218,3 +242,9 @@ if __name__ == "__main__":
     print("\nFirst 5 butterfly vectors (a, b, w -> a_out, b_out):")
     for a, b, w, a_out, b_out in bf_vectors[:5]:
         print(f"  ({a:>4}, {b:>4}, {w:>4}) -> ({a_out}, {b_out})")
+
+    tw_vectors = generate_twiddle_vectors()
+    write_twiddle_vectors(tw_vectors)
+    print("\nFirst 5 twiddle vectors (addr -> zeta value):")
+    for addr, r in tw_vectors[:5]:
+        print(f"  {addr:>3} -> {r}")
