@@ -4,6 +4,7 @@ module address_generator (
     input  wire                              clk,
     input  wire                              rst,
     input  wire                              start_i,
+    input  wire                              advance_i,
 
     output wire [2:0]                        layer,
     output wire [`ADDR_WIDTH-1:0]            addr_a,
@@ -53,24 +54,29 @@ module address_generator (
                 end
 
                 RUN: begin
-                    if (pos_r == len_w - 1'b1) begin
-                        pos_r <= {`ADDR_WIDTH{1'b0}};
+                    // Hold current (layer, addr_a, addr_b, twiddle_addr) unless
+                    // the controller explicitly requests the next butterfly.
+                    if (advance_i) begin
+                        if (pos_r == len_w - 1'b1) begin
+                            pos_r <= {`ADDR_WIDTH{1'b0}};
 
-                        if (start_r + 2*len_w >= `N) begin
-                            start_r <= {`ADDR_WIDTH{1'b0}};
-                            if (layer_r == 3'd6) begin
-                                state_r <= DONE;
+                            if (start_r + 2*len_w >= `N) begin
+                                start_r <= {`ADDR_WIDTH{1'b0}};
+                                if (layer_r == 3'd6) begin
+                                    state_r <= DONE;
+                                end else begin
+                                    layer_r <= layer_r + 1'b1;
+                                    k_r     <= k_r + 1'b1;
+                                end
                             end else begin
-                                layer_r <= layer_r + 1'b1;
+                                start_r <= start_r + 2*len_w;
                                 k_r     <= k_r + 1'b1;
                             end
                         end else begin
-                            start_r <= start_r + 2*len_w;
-                            k_r     <= k_r + 1'b1;
+                            pos_r <= pos_r + 1'b1;
                         end
-                    end else begin
-                        pos_r <= pos_r + 1'b1;
                     end
+                    // advance_i == 0: state_r, layer_r, start_r, pos_r, k_r all hold
                 end
 
                 DONE: begin
