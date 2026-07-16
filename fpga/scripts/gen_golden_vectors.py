@@ -216,9 +216,75 @@ def write_twiddle_vectors(vectors, filename="twiddle_vectors.txt"):
             f.write(f"{addr} {r}\n")
     print(f"Wrote {len(vectors)} vectors to {path}")
 
+def generate_address_sequence():
+    """Full 7-layer incomplete-NTT butterfly address schedule.
+    Mirrors the reference nested-loop structure exactly. Returns list of
+    (layer, addr_a, addr_b, twiddle_idx), 896 entries (128 per layer x 7)."""
+    seq = []
+    k = 1
+    for layer, length in enumerate([128, 64, 32, 16, 8, 4, 2]):
+        for start in range(0, 256, 2 * length):
+            zeta_idx = k
+            k += 1
+            for j in range(start, start + length):
+                seq.append((layer, j, j + length, zeta_idx))
+    return seq
+
+def write_address_vectors(seq, filename="address_vectors.txt"):
+    path = SCRIPT_DIR / filename
+    with open(path, "w") as f:
+        for layer, a, b, k in seq:
+            f.write(f"{layer} {a} {b} {k}\n")
+    print(f"Wrote {len(seq)} vectors to {path}")
+
+
+
+def generate_coeff_ram_vectors(num_cycles=300):
+    """Vectors for coeff_ram: true dual-port RAM, 256 x 16-bit, synchronous
+    read (1-cycle latency), read-before-write on same port.
+    Returns list of (addr_a, we_a, wdata_a, addr_b, we_b, wdata_b, exp_rdata_a, exp_rdata_b)."""
+    DEPTH = 256
+    mem = [0] * DEPTH
+
+    random.seed(456)  # dedicated seed for coeff_ram coverage
+    vectors = []
+    for _ in range(num_cycles):
+        addr_a = random.randint(0, DEPTH - 1)
+        addr_b = random.randint(0, DEPTH - 1)
+        while addr_b == addr_a:
+            addr_b = random.randint(0, DEPTH - 1)
+
+        we_a = random.randint(0, 1)
+        we_b = random.randint(0, 1)
+        wdata_a = random.randint(0, 0xFFFF) if we_a else 0
+        wdata_b = random.randint(0, 0xFFFF) if we_b else 0
+
+        # Read-before-write: capture using OLD mem contents
+        exp_rdata_a = mem[addr_a]
+        exp_rdata_b = mem[addr_b]
+
+        if we_a:
+            mem[addr_a] = wdata_a
+        if we_b:
+            mem[addr_b] = wdata_b
+
+        vectors.append((addr_a, we_a, wdata_a, addr_b, we_b, wdata_b, exp_rdata_a, exp_rdata_b))
+
+    return vectors
+
+def write_coeff_ram_vectors(vectors, filename="coeff_ram_vectors.txt"):
+    path = SCRIPT_DIR / filename
+    with open(path, "w") as f:
+        for addr_a, we_a, wdata_a, addr_b, we_b, wdata_b, exp_a, exp_b in vectors:
+            f.write(f"{addr_a} {we_a} {wdata_a} {addr_b} {we_b} {wdata_b} {exp_a} {exp_b}\n")
+    print(f"Wrote {len(vectors)} vectors to {path}")
+
 if __name__ == "__main__":
     vectors = generate_vectors()
     write_vectors(vectors)
+
+
+
 
     # Sanity print of the first few, so you can eyeball them
     print("\nFirst 10 barrett vectors (x -> x mod 3329):")
@@ -248,3 +314,17 @@ if __name__ == "__main__":
     print("\nFirst 5 twiddle vectors (addr -> zeta value):")
     for addr, r in tw_vectors[:5]:
         print(f"  {addr:>3} -> {r}")
+
+    addr_seq = generate_address_sequence()
+    write_address_vectors(addr_seq)
+    print("\nFirst 5 address sequence entries (layer, addr_a, addr_b, twiddle_idx):")
+    for e in addr_seq[:5]:
+        print(f"  {e}")
+    print("Total entries:", len(addr_seq), "(should be 896)")
+    
+
+    ram_vectors = generate_coeff_ram_vectors()
+    write_coeff_ram_vectors(ram_vectors)
+    print("\nFirst 5 coeff_ram vectors (addr_a we_a wdata_a addr_b we_b wdata_b -> exp_a exp_b):")
+    for v in ram_vectors[:5]:
+        print(f"  {v}")
