@@ -279,6 +279,97 @@ def write_coeff_ram_vectors(vectors, filename="coeff_ram_vectors.txt"):
             f.write(f"{addr_a} {we_a} {wdata_a} {addr_b} {we_b} {wdata_b} {exp_a} {exp_b}\n")
     print(f"Wrote {len(vectors)} vectors to {path}")
 
+
+def golden_ntt_full(coeffs):
+    """Reference full incomplete NTT over 256 coefficients, matching
+    address_generator's exact sequencing (verified 896/896) and
+    twiddle_rom's exact zeta values (verified 128/128). Operates
+    in-place semantics on a copy; returns the transformed array."""
+    ZETA = 17
+
+    def bitrev7(x):
+        result = 0
+        for i in range(7):
+            if x & (1 << i):
+                result |= 1 << (6 - i)
+        return result
+
+    # zetas[i] for i = 0..127, same definition as twiddle_rom
+    zetas = [pow(ZETA, bitrev7(i), Q) for i in range(128)]
+
+    a = list(coeffs)
+    k = 1
+    for layer, length in enumerate([128, 64, 32, 16, 8, 4, 2]):
+        for start in range(0, 256, 2 * length):
+            zeta = zetas[k]
+            k += 1
+            for j in range(start, start + length):
+                b_tw = (a[j + length] * zeta) % Q
+                a_out = (a[j] + b_tw) % Q
+                b_out = (a[j] - b_tw) % Q
+                a[j] = a_out
+                a[j + length] = b_out
+    return a
+
+def generate_controller_test_vectors(num_random_coeffs=256):
+    """End-to-end golden vector for controller.v: a random 256-coefficient
+    input array and its fully transformed NTT output, both mod Q.
+    Returns (input_list, output_list), each length 256."""
+    random.seed(2024)
+    coeffs_in = [random.randint(0, Q - 1) for _ in range(num_random_coeffs)]
+    coeffs_out = golden_ntt_full(coeffs_in)
+    return coeffs_in, coeffs_out
+
+def write_controller_vectors(coeffs_in, coeffs_out, filename="controller_vectors.txt"):
+    """One line per coefficient index: 'idx input_value expected_output_value'."""
+    path = SCRIPT_DIR / filename
+    with open(path, "w") as f:
+        for idx in range(len(coeffs_in)):
+            f.write(f"{idx} {coeffs_in[idx]} {coeffs_out[idx]}\n")
+    print(f"Wrote {len(coeffs_in)} vectors to {path}")
+
+def trace_ntt_address(target_addrs=(0, 2)):
+    """Debug helper: prints every butterfly step that touches target_addrs,
+    with layer, addr_a, addr_b, twiddle idx, rdata_a/b, and outputs -- for
+    cross-checking against controller.v's S_EXEC $display trace."""
+    ZETA = 17
+
+    def bitrev7(x):
+        result = 0
+        for i in range(7):
+            if x & (1 << i):
+                result |= 1 << (6 - i)
+        return result
+
+    zetas = [pow(ZETA, bitrev7(i), Q) for i in range(128)]
+
+    random.seed(2024)  # SAME seed as generate_controller_test_vectors
+    a = [random.randint(0, Q - 1) for _ in range(256)]
+
+    k = 1
+    for layer, length in enumerate([128, 64, 32, 16, 8, 4, 2]):
+        for start in range(0, 256, 2 * length):
+            zeta = zetas[k]
+            zeta_idx = k
+            k += 1
+            for j in range(start, start + length):
+                addr_a, addr_b = j, j + length
+                rdata_a, rdata_b = a[addr_a], a[addr_b]
+                b_tw = (rdata_b * zeta) % Q
+                a_out = (rdata_a + b_tw) % Q
+                b_out = (rdata_a - b_tw) % Q
+                if addr_a in target_addrs or addr_b in target_addrs:
+                    print(f"  layer={layer} a={addr_a} b={addr_b} k={zeta_idx} "
+                          f"rdata_a={rdata_a} rdata_b={rdata_b} w={zeta} -> a_out={a_out} b_out={b_out}")
+                a[addr_a] = a_out
+                a[addr_b] = b_out
+
+if __name__ == "__main__":
+    # ... (existing code stays as-is) ...
+
+    print("\n--- Python golden trace for addresses 0 and 2 ---")
+    trace_ntt_address()
+
 if __name__ == "__main__":
     vectors = generate_vectors()
     write_vectors(vectors)
@@ -328,3 +419,13 @@ if __name__ == "__main__":
     print("\nFirst 5 coeff_ram vectors (addr_a we_a wdata_a addr_b we_b wdata_b -> exp_a exp_b):")
     for v in ram_vectors[:5]:
         print(f"  {v}")
+
+
+    ctrl_in, ctrl_out = generate_controller_test_vectors()
+    write_controller_vectors(ctrl_in, ctrl_out)
+    print("\nFirst 5 controller vectors (idx input -> expected_output):")
+    for idx in range(5):
+        print(f"  {idx}: {ctrl_in[idx]} -> {ctrl_out[idx]}")
+
+        print("\n--- Python golden trace for addresses 0 and 2 ---")
+    trace_ntt_address()
