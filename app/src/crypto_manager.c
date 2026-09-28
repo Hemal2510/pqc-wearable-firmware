@@ -184,8 +184,6 @@ int crypto_manager_init(void)
 
     crypto_status = CRYPTO_IDLE;
 
-    
-
     ret = wc_InitRng(&rng);
     if (ret != 0)
     {
@@ -306,9 +304,10 @@ int crypto_manager_encrypt_sensor_data(
                                     shared_secret[i];
     }
 
-    packet->device_id  = device_id;
-    packet->data_len   = 16;
-    packet->valid      = true;
+    packet->device_id      = device_id;
+    packet->data_len       = 16;
+    packet->ciphertext_len = WC_ML_KEM_768_CIPHER_TEXT_SIZE;
+    packet->valid          = true;
 
     nvs_manager_increment_seq(&seq_number);
     packet->seq_number = seq_number;
@@ -360,6 +359,8 @@ int crypto_manager_sign_packet(crypto_packet_t *packet)
         LOG_ERR("ML-DSA signing failed: %d", ret);
         return ret;
     }
+
+    packet->signature_len = (uint16_t)sig_len;
 
     LOG_INF("Packet signed with ML-DSA-65");
     return 0;

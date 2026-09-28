@@ -86,12 +86,13 @@ int main(void)
     timer_manager_init();
 
     /* ── BLE Layer ── */
+    /*
     ret = ble_manager_init();
     if (ret < 0)
     {
         LOG_ERR("BLE init failed (%d)", ret);
         return -1;
-    }
+    }*/
 
     gpio_led_off();
 

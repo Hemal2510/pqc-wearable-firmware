@@ -11,10 +11,26 @@
 
 LOG_MODULE_REGISTER(tasks_module, LOG_LEVEL_INF);
 
+/*
+ * ─── Bench Test Mode ─────────────────────
+ * 1 = no sensor, no BLE: a fake sensor thread feeds
+ *     crypto_task so ML-KEM + ML-DSA run on real hardware.
+ * 0 = real system (MAX30102 + BLE).
+ * Set this back to 0 once the sensor is wired and the
+ * network core image is set up.
+ */
+#define HW_TEST_MODE 1
+
+#if HW_TEST_MODE
+#define SENSOR_ENTRY fake_sensor_task
+#else
+#define SENSOR_ENTRY sensor_task
+#endif
+
 /* ─── Stack Sizes ────────────────────────── */
 #define SENSOR_STACK_SIZE    2048
-#define CRYPTO_STACK_SIZE    4096
-#define BLE_STACK_SIZE       2048
+#define CRYPTO_STACK_SIZE    32768   /* ML-DSA-65 signing is stack-hungry */
+#define BLE_STACK_SIZE       8192    /* crypto_packet_t is ~4.5 KB (ciphertext + ML-DSA sig) */
 #define TIME_SYNC_STACK_SIZE 1024
 
 /* ─── Thread Priorities ──────────────────── */
@@ -52,6 +68,7 @@ static struct k_thread crypto_thread;
 static struct k_thread ble_thread;
 static struct k_thread time_sync_thread;
 
+#if !HW_TEST_MODE
 /*
  * ─── Thread 1: Sensor Task ───────────────
  * Waits for MAX30102 interrupt
@@ -105,6 +122,54 @@ static void sensor_task(void *arg1,
         }
     }
 }
+#endif /* !HW_TEST_MODE */
+
+#if HW_TEST_MODE
+/*
+ * ─── Bench Test: Fake Sensor Task ────────
+ * Pushes a dummy sample every 5 seconds so
+ * crypto_task exercises the full ML-KEM +
+ * ML-DSA path without any sensor attached.
+ */
+static void fake_sensor_task(void *arg1,
+                             void *arg2,
+                             void *arg3)
+{
+    ARG_UNUSED(arg1);
+    ARG_UNUSED(arg2);
+    ARG_UNUSED(arg3);
+
+    LOG_INF("[TEST] fake sensor started");
+
+    /* Bench test: no laptop server, so encrypt to our own    */
+    /* ML-KEM public key (loopback). Must be set before the   */
+    /* first sample is pushed. static = keep it off the stack */
+    static uint8_t own_pk[WC_ML_KEM_768_PUBLIC_KEY_SIZE];
+    size_t own_pk_len = 0;
+
+    crypto_manager_get_device_public_key(own_pk, &own_pk_len);
+    int r = crypto_manager_set_server_pk(own_pk, own_pk_len);
+    LOG_INF("[TEST] loopback server key set (ret=%d)", r);
+
+    while (1)
+    {
+        sensor_data_t data;
+
+        memset(&data, 0, sizeof(data));
+        data.valid      = 1;
+        data.heart_rate = 72;
+        data.spo2       = 98;
+
+        k_msgq_put(&sensor_queue,
+                   &data,
+                   K_NO_WAIT);
+
+        LOG_INF("[TEST] fake sample pushed");
+
+        k_sleep(K_SECONDS(5));
+    }
+}
+#endif /* HW_TEST_MODE */
 
 /*
  * ─── Thread 2: Crypto Task ───────────────
@@ -170,8 +235,10 @@ static void crypto_task(void *arg1,
 /*
  * ─── Thread 3: BLE Task ──────────────────
  * Waits for encrypted packet
- * Connects DTLS if needed
  * Sends over BLE
+ * (In HW_TEST_MODE the send is skipped and the
+ *  LED toggles instead, so you can see each
+ *  signed packet without a BLE link.)
  */
 static void ble_task(void *arg1,
                      void *arg2,
@@ -185,13 +252,20 @@ static void ble_task(void *arg1,
 
     LOG_INF("BLE task started");
 
-        while (1)
+    while (1)
     {
         /* Wait for encrypted packet */
         k_msgq_get(&crypto_queue,
                    &packet,
                    K_FOREVER);
 
+#if HW_TEST_MODE
+        LOG_INF("[TEST] packet ready (seq=%u), "
+                "BLE skipped",
+                packet.seq_number);
+
+        gpio_led_toggle();
+#else
         int ret = ble_manager_send_data(
                       (uint8_t *)&packet,
                       sizeof(packet));
@@ -207,9 +281,10 @@ static void ble_task(void *arg1,
 
             gpio_led_toggle();
         }
+#endif
     }
 }
-        
+
 /*
  * ─── Thread 4: Time Sync Task ────────────
  * Syncs time periodically
@@ -231,8 +306,7 @@ static void time_sync_task(void *arg1,
         /* Sync every 60 seconds */
         k_sleep(K_SECONDS(60));
 
-       LOG_INF("Time sync placeholder");
-
+        LOG_INF("Time sync placeholder");
     }
 }
 
@@ -242,11 +316,12 @@ void start_tasks(void)
     LOG_INF("Starting all tasks...");
 
     /* Sensor task — highest priority */
+    /* (fake sensor in HW_TEST_MODE)   */
     k_thread_create(
         &sensor_thread,
         sensor_stack,
         K_THREAD_STACK_SIZEOF(sensor_stack),
-        sensor_task,
+        SENSOR_ENTRY,
         NULL, NULL, NULL,
         SENSOR_PRIORITY,
         0,

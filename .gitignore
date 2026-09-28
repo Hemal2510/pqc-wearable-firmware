@@ -75,3 +75,4 @@ wolfssl/
 # FPGA — generated/derived files, not source
 fpga/**/*_vectors.txt
 fpga/**/*.vvp
+app/build*/
