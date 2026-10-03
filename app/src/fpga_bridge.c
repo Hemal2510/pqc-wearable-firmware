@@ -1,145 +1,163 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <errno.h>
 
 #include "fpga_bridge.h"
 #include "spi_manager.h"
-#include "interrupt_manager.h"
-#include "gpio_manager.h"
 
 LOG_MODULE_REGISTER(fpga_bridge, LOG_LEVEL_INF);
 
-/* ─── Timeout waiting for FPGA ───────────── */
-#define FPGA_TIMEOUT_MS     K_MSEC(100)
-
-/* ─── Init ───────────────────────────────── */
+/* ---- Init ------------------------------------------------------------ */
 int fpga_bridge_init(void)
 {
+    uint8_t st = 0xFF;
+
     LOG_INF("Initializing FPGA Bridge...");
 
-    /* Reset FPGA state machine on boot */
-    int ret = fpga_bridge_reset();
+    int ret = fpga_read_status(&st);
     if (ret < 0)
     {
-        LOG_ERR("FPGA reset failed");
+        LOG_ERR("FPGA status read failed (%d)", ret);
         return ret;
     }
 
-    /* Enable FPGA done interrupt */
-    gpio_manager_enable_fpga_int();
+    LOG_INF("FPGA status byte = 0x%02X", st);
+
+    if (st == 0xFF)
+    {
+        LOG_WRN("Status 0xFF: the FPGA is not answering (wiring / power / bitstream?)");
+        return -ENODEV;
+    }
 
     LOG_INF("FPGA Bridge initialized");
 
     return 0;
 }
 
-/* ─── Send Command + Data ────────────────── */
-int fpga_bridge_send_data(uint8_t        cmd,
-                          const uint8_t *data,
-                          size_t         len)
+/* ---- Single commands ---------------------------------------------------- */
+int fpga_write_coeff(uint8_t addr, uint16_t value)
 {
-    int ret;
+    uint8_t tx[4] = { FPGA_CMD_WRITE_COEFF, addr,
+                      (uint8_t)(value >> 8), (uint8_t)(value & 0xFF) };
 
-    /* Send command byte first */
-    uint8_t header[2] = {cmd, (uint8_t)len};
+    return spi_manager_frame(tx, NULL, sizeof(tx));
+}
 
-    ret = spi_manager_write(header, sizeof(header));
+int fpga_read_coeff(uint8_t addr, uint16_t *value)
+{
+    uint8_t tx[4] = { FPGA_CMD_READ_COEFF, addr, 0, 0 };
+    uint8_t rx[4] = { 0 };
+
+    int ret = spi_manager_frame(tx, rx, sizeof(tx));
     if (ret < 0)
     {
-        LOG_ERR("Failed to send command 0x%02X", cmd);
         return ret;
     }
 
-    /* Send data if any */
-    if (data != NULL && len > 0)
+    *value = ((uint16_t)rx[2] << 8) | rx[3];
+
+    return 0;
+}
+
+int fpga_start(void)
+{
+    uint8_t tx = FPGA_CMD_START;
+
+    return spi_manager_frame(&tx, NULL, 1);
+}
+
+int fpga_read_status(uint8_t *status)
+{
+    uint8_t tx[2] = { FPGA_CMD_READ_STATUS, 0 };
+    uint8_t rx[2] = { 0 };
+
+    int ret = spi_manager_frame(tx, rx, sizeof(tx));
+    if (ret < 0)
     {
-        ret = spi_manager_write(data, len);
+        return ret;
+    }
+
+    *status = rx[1];
+
+    return 0;
+}
+
+/* The FPGA has no DONE pin, so we poll the status byte over SPI. */
+int fpga_wait_done(uint32_t timeout_ms)
+{
+    int64_t end = k_uptime_get() + timeout_ms;
+    uint8_t st = 0;
+
+    do
+    {
+        int ret = fpga_read_status(&st);
         if (ret < 0)
         {
-            LOG_ERR("Failed to send data");
+            return ret;
+        }
+
+        if (st & FPGA_STATUS_DONE)
+        {
+            return 0;
+        }
+    } while (k_uptime_get() < end);
+
+    LOG_ERR("FPGA timeout (status 0x%02X)", st);
+
+    return -ETIMEDOUT;
+}
+
+/* ---- Whole polynomial --------------------------------------------------- */
+int fpga_write_poly(const uint16_t *poly)
+{
+    for (int i = 0; i < FPGA_NUM_COEFFS; i++)
+    {
+        int ret = fpga_write_coeff((uint8_t)i, poly[i]);
+        if (ret < 0)
+        {
             return ret;
         }
     }
 
-    LOG_DBG("Sent CMD=0x%02X LEN=%d", cmd, len);
-
     return 0;
 }
 
-/* ─── Read Result ────────────────────────── */
-int fpga_bridge_read_result(uint8_t *buf,
-                            size_t   len)
+int fpga_read_poly(uint16_t *poly)
 {
-    /* Send read command */
-    uint8_t cmd = FPGA_CMD_READ_RESULT;
-    int ret = spi_manager_write(&cmd, 1);
-    if (ret < 0)
+    for (int i = 0; i < FPGA_NUM_COEFFS; i++)
     {
-        LOG_ERR("Failed to send READ_RESULT command");
-        return ret;
+        int ret = fpga_read_coeff((uint8_t)i, &poly[i]);
+        if (ret < 0)
+        {
+            return ret;
+        }
     }
-
-    /* Read result data */
-    ret = spi_manager_read(buf, len);
-    if (ret < 0)
-    {
-        LOG_ERR("Failed to read result");
-        return ret;
-    }
-
-    LOG_DBG("Read %d bytes from FPGA", len);
 
     return 0;
 }
 
-/* ─── Wait For FPGA Done (interrupt driven) ─ */
+/* ---- Older names ----------------------------------------------------------- */
 int fpga_bridge_wait_done(void)
 {
-    struct k_sem *fpga_sem =
-        interrupt_manager_get_fpga_sem();
-
-    /* Sleep until FPGA pulls DONE pin HIGH */
-    /* Timeout after 100ms to avoid deadlock */
-    int ret = k_sem_take(fpga_sem, FPGA_TIMEOUT_MS);
-
-    if (ret == -EAGAIN)
-    {
-        LOG_ERR("FPGA timeout — computation took too long");
-        return -ETIMEDOUT;
-    }
-
-    LOG_DBG("FPGA computation complete");
-
-    return 0;
+    return fpga_wait_done(100);
 }
 
-/* ─── Reset FPGA ─────────────────────────── */
 int fpga_bridge_reset(void)
 {
-    uint8_t cmd = FPGA_CMD_RESET;
+    /* The FPGA has no reset command; its reset is the board's RST. */
+    uint8_t st = 0;
 
-    int ret = spi_manager_write(&cmd, 1);
-    if (ret < 0)
-    {
-        LOG_ERR("FPGA reset command failed");
-        return ret;
-    }
-
-    /* Give FPGA time to reset */
-    k_msleep(5);
-
-    LOG_INF("FPGA reset complete");
-
-    return 0;
+    return fpga_read_status(&st);
 }
 
-/* ─── Get Status ─────────────────────────── */
 uint8_t fpga_bridge_get_status(void)
 {
-    uint8_t cmd    = FPGA_CMD_STATUS;
-    uint8_t status = FPGA_STATUS_ERROR;
+    uint8_t st = 0xFF;
 
-    spi_manager_write(&cmd, 1);
-    spi_manager_read(&status, 1);
+    if (fpga_read_status(&st) < 0)
+    {
+        return 0xFF;
+    }
 
-    return status;
+    return st;
 }

@@ -3,15 +3,20 @@
 
 #include <stdint.h>
 
-/* ─── Kyber NTT Parameters ───────────────── */
+/* ---- ML-KEM (FIPS 203) NTT parameters ------------------------------ */
 #define NTT_N           256    /* polynomial degree */
-#define NTT_Q           3329   /* Kyber prime modulus */
+#define NTT_Q           3329   /* ML-KEM prime modulus */
 #define NTT_COEFF_SIZE  2      /* bytes per coefficient */
-#define NTT_DATA_SIZE   (NTT_N * NTT_COEFF_SIZE)  /* 512 bytes */
+#define NTT_DATA_SIZE   (NTT_N * NTT_COEFF_SIZE)
 
-/* ─── Functions ──────────────────────────── */
-int ntt_accelerator_init(void);
-int ntt_compute(const uint16_t *poly_in,
-                uint16_t       *poly_out);
+/* ---- Functions ------------------------------------------------------- */
+int  ntt_accelerator_init(void);
+
+/* NTT on the FPGA (loads 256 coefficients, starts, waits, reads back) */
+int  ntt_compute(const uint16_t *poly_in, uint16_t *poly_out);
+
+/* The same NTT in software, straight from FIPS 203 Algorithm 9.
+ * Used as the reference to check the FPGA, and as the baseline for timing. */
+void ntt_reference(const uint16_t *poly_in, uint16_t *poly_out);
 
 #endif
