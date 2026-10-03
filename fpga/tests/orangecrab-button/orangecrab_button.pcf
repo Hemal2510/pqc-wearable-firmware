@@ -1,0 +1,11 @@
+LOCATE COMP "usr_btn_n" SITE "J17";
+IOBUF PORT "usr_btn_n" IO_TYPE=SSTL135_I;
+
+LOCATE COMP "led_red_n" SITE "K4";
+IOBUF PORT "led_red_n" IO_TYPE=LVCMOS33;
+
+LOCATE COMP "led_green_n" SITE "M3";
+IOBUF PORT "led_green_n" IO_TYPE=LVCMOS33;
+
+LOCATE COMP "led_blue_n" SITE "J3";
+IOBUF PORT "led_blue_n" IO_TYPE=LVCMOS33;

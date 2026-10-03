@@ -26,7 +26,7 @@
 #define MAX30102_MODE_SPO2          0x03
 #define MAX30102_SPO2_CONFIG_VAL    0x47
 #define MAX30102_FIFO_CONFIG_VAL    0x10
-#define MAX30102_LED_POWER          0x1F
+#define MAX30102_LED_POWER          0x3F
 #define MAX30102_INT_PPG_RDY        0x40
 
 /* ─── FIFO ───────────────────────────────── */

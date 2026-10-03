@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+#include <zephyr/toolchain.h>
+
 #include <wolfssl/wolfcrypt/wc_mlkem.h>
 #include <wolfssl/wolfcrypt/wc_mldsa.h>
 
@@ -13,7 +15,11 @@
 /* ─── Packet Configuration ───────────────── */
 #define MAX_SENSOR_PACKET_SIZE    64
 
-/* ─── Encrypted Packet Structure ─────────── */
+/* ─── Encrypted Packet Structure ───────────
+ * Packed: this is the exact wire format the laptop parses.
+ * Header (device_id | seq_number | timestamp) = first 12 bytes,
+ * used as AEAD associated data and signed.
+ */
 typedef struct
 {
     uint32_t device_id;
@@ -24,7 +30,7 @@ typedef struct
     uint8_t  ciphertext[WC_ML_KEM_768_CIPHER_TEXT_SIZE];
     uint16_t ciphertext_len;
 
-    /* ChaCha20-Poly1305 encrypted sensor data */
+    /* ChaCha20-Poly1305: 16 bytes ciphertext + 16 bytes tag */
     uint8_t  encrypted_data[MAX_SENSOR_PACKET_SIZE];
     uint16_t data_len;
 
@@ -34,7 +40,7 @@ typedef struct
 
     bool     valid;
 
-} crypto_packet_t;
+} __packed crypto_packet_t;
 
 /* ─── Status ─────────────────────────────── */
 typedef enum
@@ -57,16 +63,25 @@ int crypto_manager_generate_keys(void);
 
 int crypto_manager_load_keys(void);
 
+/* Trust on first use: the first server key is pinned, different keys are refused.
+ * Returns 0 if accepted/identical, -EPERM if refused, -EINVAL on bad size. */
 int crypto_manager_set_server_pk(
     const uint8_t *pk,
     size_t len
 );
+
+bool crypto_manager_has_server_pk(void);
+bool crypto_manager_is_paired(void);
+
+/* Clears the pinned server key (Button 1 held at boot) */
+int  crypto_manager_unpair(void);
 
 void crypto_manager_get_mlkem_public_key(
     uint8_t *pk_out,
     size_t *len_out
 );
 
+/* *len_out = buffer capacity on entry, key length on return (0 on failure) */
 void crypto_manager_get_mldsa_public_key(
     uint8_t *pk_out,
     size_t *len_out

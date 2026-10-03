@@ -69,4 +69,9 @@ target_sources(app PRIVATE
     ${WOLFSSL_DIR}/wolfcrypt/src/wc_mlkem.c
 
     ${WOLFSSL_DIR}/wolfcrypt/src/wc_mldsa.c
+
+    ${WOLFSSL_DIR}/wolfcrypt/src/chacha.c
+    ${WOLFSSL_DIR}/wolfcrypt/src/poly1305.c
+    ${WOLFSSL_DIR}/wolfcrypt/src/chacha20_poly1305.c
+    ${WOLFSSL_DIR}/wolfcrypt/src/hmac.c
 )

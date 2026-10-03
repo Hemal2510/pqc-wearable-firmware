@@ -76,3 +76,8 @@ wolfssl/
 fpga/**/*_vectors.txt
 fpga/**/*.vvp
 app/build*/
+
+*.bak
+
+app/server/server_keys.json
+app/server/server_state.json

@@ -1,15 +1,304 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <stdbool.h>
+#include <string.h>
 
 #include "sensor_manager.h"
 #include "max30102.h"
 
 LOG_MODULE_REGISTER(sensor_manager, LOG_LEVEL_INF);
 
-/* ─── Constants ──────────────────────────── */
-/* IR threshold — below this means finger     */
-/* not properly placed on sensor              */
-#define IR_THRESHOLD    50000
+/* ─── Tunables ───────────────────────────── */
+#define FINGER_ON_IR       30000 /* IR must reach this to count as "finger on"   */
+#define FINGER_OFF_IR      20000 /* below this ...                               */
+#define FINGER_LOST_SAMPLES 30   /* ... for this many samples (~0.3 s) = removed */
+#define SETTLE_SAMPLES   100     /* ~1 s ignored after the finger lands        */
+#define WIN              500     /* analysis window: ~5 s at ~100 Hz           */
+#define MIN_BPM          40
+#define MAX_BPM          180
+#define ACF_MIN_QUALITY  0.40f   /* weaker periodicity than this = rejected    */
+#define DETREND_SEC      1.5f    /* moving-average length for baseline removal */
+#define LAG_CAP          200
+
+/* ─── State ──────────────────────────────── */
+static uint32_t ir_buf[WIN];
+static uint32_t red_buf[WIN];
+static uint16_t head;            /* next write position (= oldest when full)   */
+static uint16_t filled;
+static uint16_t settle_left;
+static uint8_t  low_cnt;
+static uint32_t since_analysis;
+
+static float x_ir[WIN];
+static float x_red[WIN];
+static float prefix[WIN + 1];
+static float acf[LAG_CAP];
+
+static float    fs_est = 100.0f; /* measured sample rate (the chip's clock is not exactly 100 Hz) */
+static uint32_t fs_cnt;
+static int64_t  fs_t0;
+static bool     fs_skip;
+
+static uint32_t last_red, last_ir;
+static bool     finger;
+static bool     result_valid;
+static float    hr_f, spo2_f;
+
+static int dbg_quality_x100, dbg_r_x100, dbg_pi_x100;
+
+/* ─── Helpers ────────────────────────────── */
+static float fsqrt(float v)
+{
+    if (v <= 0.0f)
+    {
+        return 0.0f;
+    }
+
+    float g = (v > 1.0f) ? v * 0.5f : 1.0f;
+
+    for (int i = 0; i < 20; i++)
+    {
+        g = 0.5f * (g + v / g);
+    }
+
+    return g;
+}
+
+static void reset_window(void)
+{
+    head           = 0;
+    filled         = 0;
+    since_analysis = 0;
+    settle_left    = SETTLE_SAMPLES;
+    result_valid   = false;
+    hr_f           = 0.0f;
+    spo2_f         = 0.0f;
+    dbg_quality_x100 = 0;
+    dbg_r_x100       = 0;
+    dbg_pi_x100      = 0;
+}
+
+/*
+ * Copy the window in time order, remove its mean, then subtract a ~1.5 s
+ * moving average (removes slow drift from finger pressure / movement).
+ * Returns the DC (mean) level of the raw window.
+ */
+static float detrend(const uint32_t *buf, float *out)
+{
+    uint32_t isum = 0;
+
+    for (int k = 0; k < WIN; k++)
+    {
+        isum += buf[(head + k) % WIN];
+    }
+
+    float mean = (float)isum / WIN;
+
+    prefix[0] = 0.0f;
+    for (int k = 0; k < WIN; k++)
+    {
+        out[k]        = (float)buf[(head + k) % WIN] - mean;
+        prefix[k + 1] = prefix[k] + out[k];
+    }
+
+    int half = (int)(DETREND_SEC * fs_est * 0.5f);
+
+    for (int k = 0; k < WIN; k++)
+    {
+        int lo = k - half;
+        int hi = k + half + 1;
+
+        if (lo < 0)   lo = 0;
+        if (hi > WIN) hi = WIN;
+
+        out[k] -= (prefix[hi] - prefix[lo]) / (float)(hi - lo);
+    }
+
+    return mean;
+}
+
+/* ─── One analysis pass over the last ~5 s ── */
+static void analyze(void)
+{
+    float mean_ir  = detrend(ir_buf,  x_ir);
+    float mean_red = detrend(red_buf, x_red);
+
+    float e_ir = 0.0f, e_red = 0.0f;
+
+    for (int k = 0; k < WIN; k++)
+    {
+        e_ir  += x_ir[k]  * x_ir[k];
+        e_red += x_red[k] * x_red[k];
+    }
+
+    float ac_ir  = fsqrt(e_ir  / WIN);
+    float ac_red = fsqrt(e_red / WIN);
+
+    dbg_pi_x100 = (mean_ir > 0.0f) ? (int)(10000.0f * ac_ir / mean_ir) : 0;
+
+    if (e_ir < 1.0f || mean_red <= 0.0f || ac_ir <= 0.0f)
+    {
+        result_valid = false;
+        return;
+    }
+
+    /* ── Heart rate: autocorrelation of the IR pulse ── */
+    int lmin = (int)(fs_est * 60.0f / MAX_BPM);
+    int lmax = (int)(fs_est * 60.0f / MIN_BPM) + 1;
+
+    if (lmin < 2)            lmin = 2;
+    if (lmax > LAG_CAP - 2)  lmax = LAG_CAP - 2;
+
+    float norm = e_ir / WIN;
+
+    for (int L = lmin - 1; L <= lmax + 1; L++)
+    {
+        float s = 0.0f;
+
+        for (int i = 0; i + L < WIN; i++)
+        {
+            s += x_ir[i] * x_ir[i + L];
+        }
+
+        acf[L] = (s / (float)(WIN - L)) / norm;
+    }
+
+    float best = -1.0f;
+
+    for (int L = lmin; L <= lmax; L++)
+    {
+        if (acf[L] > best)
+        {
+            best = acf[L];
+        }
+    }
+
+    dbg_quality_x100 = (best > 0.0f) ? (int)(best * 100.0f) : 0;
+
+    if (best < ACF_MIN_QUALITY)
+    {
+        result_valid = false;
+        return;
+    }
+
+    /* Take the first (shortest-lag) strong peak so we report the heart beat,
+     * not a multiple of it. */
+    int pick = -1;
+
+    for (int L = lmin; L <= lmax; L++)
+    {
+        if (acf[L] >= acf[L - 1] && acf[L] >= acf[L + 1] &&
+            acf[L] >= 0.85f * best)
+        {
+            pick = L;
+            break;
+        }
+    }
+
+    if (pick < 0)
+    {
+        result_valid = false;
+        return;
+    }
+
+    float lag   = (float)pick;
+    float denom = acf[pick - 1] - 2.0f * acf[pick] + acf[pick + 1];
+
+    if (denom < -1e-6f)
+    {
+        lag += 0.5f * (acf[pick - 1] - acf[pick + 1]) / denom;
+    }
+
+    float bpm = 60.0f * fs_est / lag;
+
+    /* ── SpO2: ratio of ratios, Maxim reference-design quadratic ── */
+    float r = (ac_red / mean_red) / (ac_ir / mean_ir);
+
+    dbg_r_x100 = (int)(r * 100.0f);
+
+    if (r < 0.2f || r > 2.0f)
+    {
+        result_valid = false;
+        return;
+    }
+
+    float spo2 = -45.060f * r * r + 30.354f * r + 94.845f;
+
+    if (spo2 > 100.0f) spo2 = 100.0f;
+    if (spo2 < 70.0f)  spo2 = 70.0f;
+
+    /* Light smoothing so the numbers do not jump around */
+    if (result_valid)
+    {
+        float d = bpm - hr_f;
+
+        if (d < 0.0f) d = -d;
+        hr_f   = (d < 20.0f) ? 0.5f * hr_f + 0.5f * bpm : bpm;
+        spo2_f = 0.7f * spo2_f + 0.3f * spo2;
+    }
+    else
+    {
+        hr_f   = bpm;
+        spo2_f = spo2;
+    }
+
+    result_valid = true;
+}
+
+/* ─── Per-sample intake ──────────────────── */
+static void process_sample(uint32_t red, uint32_t ir)
+{
+    last_red = red;
+    last_ir  = ir;
+
+    if (!finger)
+    {
+        /* Waiting for a finger: need a clear signal to start */
+        if (ir >= FINGER_ON_IR)
+        {
+            finger  = true;
+            low_cnt = 0;
+            reset_window();
+        }
+
+        return;
+    }
+
+    /* Finger is on: only a sustained drop counts as "removed", so a wobble
+     * no longer throws away the whole window. The quality check rejects the
+     * bad windows instead. */
+    if (ir < FINGER_OFF_IR)
+    {
+        if (++low_cnt >= FINGER_LOST_SAMPLES)
+        {
+            finger  = false;
+            low_cnt = 0;
+            reset_window();
+            return;
+        }
+    }
+    else
+    {
+        low_cnt = 0;
+    }
+
+    if (settle_left > 0)
+    {
+        settle_left--;
+        return;
+    }
+
+    ir_buf[head]  = ir;
+    red_buf[head] = red;
+    head = (head + 1) % WIN;
+
+    if (filled < WIN)
+    {
+        filled++;
+    }
+
+    since_analysis++;
+}
 
 /* ─── Init ───────────────────────────────── */
 int sensor_manager_init(void)
@@ -25,6 +314,15 @@ int sensor_manager_init(void)
         return ret;
     }
 
+    low_cnt = 0;
+    finger  = false;      /* start in "no finger" state */
+    reset_window();
+
+    fs_est  = 100.0f;
+    fs_cnt  = 0;
+    fs_skip = false;
+    fs_t0   = k_uptime_get();
+
     LOG_INF("Sensor Manager Initialized");
 
     return 0;
@@ -33,100 +331,75 @@ int sensor_manager_init(void)
 /* ─── Signal Validity Check ──────────────── */
 bool sensor_manager_data_valid(uint32_t ir)
 {
-    /* If IR value is too low, finger is not  */
-    /* on the sensor or contact is poor       */
-    return (ir > IR_THRESHOLD);
+    return (ir > FINGER_ON_IR);
 }
 
-/* ─── SpO2 Calculation ───────────────────── */
-static int calculate_spo2(uint32_t red, uint32_t ir)
-{
-    if (ir == 0)
-    {
-        return 0;
-    }
-
-    /* Ratio of RED to IR */
-    float ratio = (float)red / (float)ir;
-
-    /* Empirical formula from MAX30102 appnote */
-    int spo2 = (int)(104.0f - 17.0f * ratio);
-
-    /* Clamp to valid physiological range */
-    if (spo2 > 100) spo2 = 100;
-    if (spo2 < 80)  spo2 = 80;
-
-    return spo2;
-}
-
-/* ─── Heart Rate Calculation ─────────────── */
-static int calculate_heart_rate(uint32_t ir)
-{
-    /*
-     * TODO: Implement proper peak detection algorithm
-     * when real hardware is available.
-     *
-     * Full implementation needs:
-     * - Ring buffer of ~100 IR samples
-     * - Peak detection with threshold crossing
-     * - Peak-to-peak interval measurement
-     * - BPM = 60000 / avg_interval_ms
-     *
-     * For now: return valid signal indicator
-     * If IR > threshold, signal is strong enough
-     */
-
-    if (ir > IR_THRESHOLD)
-    {
-        /* Signal strong — placeholder until    */
-        /* peak detection is implemented        */
-        return 75;
-    }
-
-    return 0;
-}
-
-/* ─── Read Sensor Data ───────────────────── */
+/* ─── Read: drain FIFO, update, return latest result ─── */
 sensor_data_t sensor_manager_read(void)
 {
     sensor_data_t data = {0};
-    uint32_t red = 0;
-    uint32_t ir  = 0;
+    uint32_t red = 0, ir = 0;
+    uint32_t n = 0;
 
-    /* Read raw values from MAX30102 FIFO */
-    int ret = max30102_read_fifo(&red, &ir);
-
-    if (ret < 0)
+    while (n < 64 && max30102_read_fifo(&red, &ir) == 0)
     {
-        LOG_WRN("FIFO read failed (%d)", ret);
-        data.valid = false;
-        return data;
+        process_sample(red, ir);
+        n++;
     }
 
-    /* Store raw values */
-    data.raw_red = red;
-    data.raw_ir  = ir;
-
-    /* Check if finger is on sensor */
-    data.valid = sensor_manager_data_valid(ir);
-
-    if (!data.valid)
+    /* Measure the real sample rate (skip windows where the FIFO may have overflowed) */
+    if (n > 20)
     {
-        LOG_WRN("No finger detected (IR=%u)", ir);
-        data.heart_rate = 0;
-        data.spo2       = 0;
-        return data;
+        fs_skip = true;
     }
 
-    /* Calculate HR and SpO2 */
-    data.heart_rate = calculate_heart_rate(ir);
-    data.spo2       = calculate_spo2(red, ir);
+    fs_cnt += n;
 
-    LOG_INF("HR=%d BPM  SpO2=%d%%  RED=%u  IR=%u",
-            data.heart_rate,
-            data.spo2,
-            data.raw_red,
-            data.raw_ir);
+    int64_t now = k_uptime_get();
+
+    if (now - fs_t0 >= 2000)
+    {
+        if (!fs_skip && fs_cnt > 0)
+        {
+            float inst = (float)fs_cnt * 1000.0f / (float)(now - fs_t0);
+
+            if (inst > 80.0f && inst < 120.0f)
+            {
+                fs_est = 0.5f * fs_est + 0.5f * inst;
+            }
+        }
+
+        fs_cnt  = 0;
+        fs_skip = false;
+        fs_t0   = now;
+    }
+
+    if (filled == WIN && since_analysis >= (uint32_t)fs_est)
+    {
+        since_analysis = 0;
+        analyze();
+    }
+
+    data.raw_red = last_red;
+    data.raw_ir  = last_ir;
+    data.valid   = finger && result_valid;
+
+    if (data.valid)
+    {
+        data.heart_rate = (int)(hr_f + 0.5f);
+        data.spo2       = (int)(spo2_f + 0.5f);
+    }
 
     return data;
+}
+
+/* ─── Debug numbers for bring-up ─────────── */
+void sensor_manager_get_debug(sensor_debug_t *out)
+{
+    out->finger       = finger;
+    out->warmup_pct   = (settle_left > 0) ? 0 : (uint8_t)((filled * 100) / WIN);
+    out->quality_x100 = dbg_quality_x100;
+    out->r_x100       = dbg_r_x100;
+    out->pi_x100      = dbg_pi_x100;
+    out->fs_x10       = (int)(fs_est * 10.0f);
 }

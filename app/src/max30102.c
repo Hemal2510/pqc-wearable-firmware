@@ -147,7 +147,7 @@ int max30102_read_fifo(uint32_t *red, uint32_t *ir)
 
     if (num_samples == 0)
     {
-        LOG_WRN("No samples in FIFO");
+        LOG_DBG("No samples in FIFO");
         return -ENODATA;
     }
 

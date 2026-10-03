@@ -62,6 +62,7 @@
 #define WOLFSSL_AES_DIRECT
 #define WOLFSSL_CMAC
 
+
 /* ─── Math ───────────────────────────────── */
 #define WOLFSSL_SP_MATH
 #define WOLFSSL_HAVE_SP_ECC
@@ -86,6 +87,8 @@
 /* ─── RNG ────────────────────────────────── */
 #define HAVE_HASHDRBG
 
+
+
 /* ─── Debugging ──────────────────────────── */
 #ifdef CONFIG_WOLFSSL_DEBUG
     #define DEBUG_WOLFSSL
@@ -94,3 +97,4 @@
 #endif
 
 #endif /* USER_SETTINGS_H */
+

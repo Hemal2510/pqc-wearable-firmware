@@ -1,18 +1,7 @@
 `include "params.vh"
 
-// ---------------------------------------------------------------------
-// ntt_top
-// ---------------------------------------------------------------------
-// Top-level synthesizable wrapper: ties spi_slave (interface/) to
-// controller (control/, the verified forward-NTT engine) via the
-// ext_we/ext_addr/ext_wdata/ext_rdata + start_i/done_o handshake.
-// This is the module that gets instantiated in the actual OrangeCrab
-// bitstream, with clk/rst/SPI pins mapped to physical pads via the
-// constraints file.
-// ---------------------------------------------------------------------
-
 module ntt_top (
-    input  wire clk,
+    input  wire clk48,
     input  wire rst,
 
     input  wire sclk,
@@ -20,6 +9,10 @@ module ntt_top (
     input  wire mosi,
     output wire miso
 );
+
+    reg [1:0] clkdiv = 2'd0;
+    always @(posedge clk48) clkdiv <= clkdiv + 1'b1;
+    wire clk = clkdiv[1];
 
     wire                    ext_we;
     wire [`ADDR_WIDTH-1:0]  ext_addr;
