@@ -4,12 +4,17 @@
 // barrett_reduce
 // ---------------------------------------------------------------------
 // Computes r = x mod Q using Barrett reduction (no hardware divider).
-//   m = floor(2^K / Q)      -- precomputed constant for Q=3329
-//   t = (x * m) >> K        -- quotient estimate
-//   r = x - t*Q             -- remainder estimate
-//   up to two conditional subtractions to correct rounding error
-// Purely combinational for now; pipelining can be added later if
-// timing closure requires it.
+//
+// Algorithm:
+//   m = floor(2^K / Q)              -- precomputed constant, fixed for Q=3329
+//   t = (x * m) >> K                -- quotient estimate
+//   r = x - t*Q                     -- remainder estimate
+//   if (r >= Q) r = r - Q           -- correction pass 1
+//   if (r >= Q) r = r - Q           -- correction pass 2
+//
+// Purely combinational: no clock, output settles after propagation delay.
+// This is the starting implementation; pipelining can be added later if
+// timing closure at higher clock frequencies requires it.
 // ---------------------------------------------------------------------
 
 module barrett_reduce (

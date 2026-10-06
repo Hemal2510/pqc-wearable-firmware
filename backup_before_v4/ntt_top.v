@@ -1,0 +1,103 @@
+`include "params.vh"
+
+// ---------------------------------------------------------------------
+// ntt_top  (v3)
+//
+// 1) Own power-on reset; the external `rst` pin is ignored (it is the
+//    board's active-LOW reset line, which idles HIGH).
+// 2) Diagnostic RGB LED on the OrangeCrab (active low outputs):
+//      - before any SPI activity: BLUE blinks slowly = "design is loaded
+//        and running, waiting for SPI"
+//      - afterwards three STICKY flags (until the FPGA is power cycled):
+//          RED   = chip select went low at least once
+//          GREEN = SCLK toggled while chip select was low
+//          BLUE  = MOSI was high while chip select was low
+//        White (all three) means all three signals reach the FPGA.
+// ---------------------------------------------------------------------
+module ntt_top #(
+    parameter integer HB_BIT = 24      // heartbeat speed (24 = about 1.4 blinks per second)
+) (
+    input  wire clk48,
+    input  wire rst,        // NOT USED
+
+    input  wire sclk,
+    input  wire cs_n,
+    input  wire mosi,
+    output wire miso,
+
+    output wire rgb_led0_r,
+    output wire rgb_led0_g,
+    output wire rgb_led0_b,
+
+    output wire done_irq    // v4: high while a finished result is waiting (use as an nRF interrupt)
+);
+
+    reg [1:0] clkdiv = 2'd0;
+    always @(posedge clk48) clkdiv <= clkdiv + 1'b1;
+    wire clk = clkdiv[1];
+
+    reg [3:0] por_cnt = 4'd0;
+    always @(posedge clk) begin
+        if (por_cnt != 4'hF)
+            por_cnt <= por_cnt + 1'b1;
+    end
+    wire rst_int = (por_cnt != 4'hF);
+
+    wire                    ext_we;
+    wire [`ADDR_WIDTH-1:0]  ext_addr;
+    wire [15:0]             ext_wdata;
+    wire [15:0]             ext_rdata;
+    wire                    start_pulse;
+    wire                    done_o;
+    wire                    start_inv_pulse;
+    wire                    busy_o;
+
+    spi_slave spi_inst (
+        .clk(clk), .rst(rst_int),
+        .sclk(sclk), .cs_n(cs_n), .mosi(mosi), .miso(miso),
+        .ext_we(ext_we), .ext_addr(ext_addr),
+        .ext_wdata(ext_wdata), .ext_rdata(ext_rdata),
+        .start_pulse(start_pulse), .start_inv_pulse(start_inv_pulse),
+        .busy_i(busy_o), .done_i(done_o)
+    );
+
+    controller ctrl_inst (
+        .clk(clk), .rst(rst_int),
+        .start_i(start_pulse), .start_inv_i(start_inv_pulse),
+        .done_o(done_o), .busy_o(busy_o),
+        .ext_we(ext_we), .ext_addr(ext_addr),
+        .ext_wdata(ext_wdata), .ext_rdata(ext_rdata)
+    );
+
+    assign done_irq = done_o;
+
+    // ---------------- diagnostics ----------------
+    reg [1:0] d_cs   = 2'b11;
+    reg [1:0] d_sclk = 2'b00;
+    reg [1:0] d_mosi = 2'b00;
+    always @(posedge clk48) begin
+        d_cs   <= {d_cs[0],   cs_n};
+        d_sclk <= {d_sclk[0], sclk};
+        d_mosi <= {d_mosi[0], mosi};
+    end
+
+    reg seen_cs = 1'b0, seen_sclk = 1'b0, seen_mosi = 1'b0;
+    always @(posedge clk48) begin
+        if (!d_cs[1])                  seen_cs   <= 1'b1;
+        if (!d_cs[1] &&  d_sclk[1])    seen_sclk <= 1'b1;
+        if (!d_cs[1] &&  d_mosi[1])    seen_mosi <= 1'b1;
+    end
+
+    reg [25:0] hb = 26'd0;
+    always @(posedge clk48) hb <= hb + 1'b1;
+
+    wire any_seen = seen_cs | seen_sclk | seen_mosi;
+    wire r_on = seen_cs;
+    wire g_on = seen_sclk;
+    wire b_on = any_seen ? seen_mosi : hb[HB_BIT];
+
+    assign rgb_led0_r = ~r_on;
+    assign rgb_led0_g = ~g_on;
+    assign rgb_led0_b = ~b_on;
+
+endmodule

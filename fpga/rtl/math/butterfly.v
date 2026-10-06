@@ -1,56 +1,36 @@
 `include "params.vh"
 
 // ---------------------------------------------------------------------
-// butterfly
+// butterfly  (v4: forward + inverse)
+//   inv = 0  forward, Cooley-Tukey :  t = b*w ;  a_out = a + t ;  b_out = a - t
+//   inv = 1  inverse, Gentleman-Sande (FIPS 203 Algorithm 10):
+//                                     a_out = a + b ;  b_out = (b - a) * w
+// One multiplier is shared; the two modes use separate add/sub units so
+// there is no combinational loop.
 // ---------------------------------------------------------------------
-// Single Cooley-Tukey (decimation-in-time) NTT butterfly:
-//
-//   b' = b * w  (mod Q)
-//   a_out = a + b'  (mod Q)
-//   b_out = a - b'  (mod Q)
-//
-// Takes two coefficients (a, b) and a twiddle factor (w), produces two
-// updated coefficients. This is the fundamental repeated operation of
-// the NTT -- the full 256-point transform is built from many instances
-// of this same operation across 8 stages, each pass touching different
-// pairs of coefficients determined by address_generator.v and
-// sequenced by controller.v.
-//
-// w itself is supplied as an input here, not looked up internally --
-// twiddle_rom.v is responsible for supplying the correct w value for
-// a given stage/butterfly-index; this module only needs to know it
-// received *some* value to multiply by.
-//
-// Purely combinational, built directly from three already-verified
-// primitives (mod_mult, mod_add, mod_sub).
-// ---------------------------------------------------------------------
-
 module butterfly (
     input  wire [`COEFF_WIDTH-1:0] a,
     input  wire [`COEFF_WIDTH-1:0] b,
     input  wire [`COEFF_WIDTH-1:0] w,
+    input  wire                    inv,
     output wire [`COEFF_WIDTH-1:0] a_out,
     output wire [`COEFF_WIDTH-1:0] b_out
 );
+    // inverse-mode helpers
+    wire [`COEFF_WIDTH-1:0] inv_sum, inv_diff;
+    mod_add add_inv (.a(a), .b(b), .result(inv_sum));
+    mod_sub sub_inv (.a(b), .b(a), .result(inv_diff));
 
-    wire [`COEFF_WIDTH-1:0] b_twiddled;
+    // shared multiplier: forward multiplies b, inverse multiplies (b - a)
+    wire [`COEFF_WIDTH-1:0] mult_in = inv ? inv_diff : b;
+    wire [`COEFF_WIDTH-1:0] t;
+    mod_mult mult_inst (.a(mult_in), .b(w), .result(t));
 
-    mod_mult mult_inst (
-        .a(b),
-        .b(w),
-        .result(b_twiddled)
-    );
+    // forward-mode outputs
+    wire [`COEFF_WIDTH-1:0] fwd_sum, fwd_diff;
+    mod_add add_fwd (.a(a), .b(t), .result(fwd_sum));
+    mod_sub sub_fwd (.a(a), .b(t), .result(fwd_diff));
 
-    mod_add add_inst (
-        .a(a),
-        .b(b_twiddled),
-        .result(a_out)
-    );
-
-    mod_sub sub_inst (
-        .a(a),
-        .b(b_twiddled),
-        .result(b_out)
-    );
-
+    assign a_out = inv ? inv_sum : fwd_sum;
+    assign b_out = inv ? t       : fwd_diff;
 endmodule

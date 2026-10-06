@@ -16,6 +16,7 @@
 #define FPGA_CMD_READ_COEFF     0x02
 #define FPGA_CMD_START          0x03
 #define FPGA_CMD_READ_STATUS    0x04
+#define FPGA_CMD_START_INV      0x05   /* needs the v4 bitstream */
 
 /* Status byte bits */
 #define FPGA_STATUS_DONE        0x01
@@ -30,6 +31,7 @@ int fpga_bridge_init(void);
 int fpga_write_coeff(uint8_t addr, uint16_t value);
 int fpga_read_coeff(uint8_t addr, uint16_t *value);
 int fpga_start(void);
+int fpga_start_inv(void);                    /* inverse NTT + x 3303 scaling, in place */
 int fpga_read_status(uint8_t *status);
 int fpga_wait_done(uint32_t timeout_ms);
 

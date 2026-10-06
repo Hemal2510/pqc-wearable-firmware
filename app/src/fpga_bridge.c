@@ -66,6 +66,13 @@ int fpga_start(void)
     return spi_manager_frame(&tx, NULL, 1);
 }
 
+int fpga_start_inv(void)
+{
+    uint8_t tx = FPGA_CMD_START_INV;
+
+    return spi_manager_frame(&tx, NULL, 1);
+}
+
 int fpga_read_status(uint8_t *status)
 {
     uint8_t tx[2] = { FPGA_CMD_READ_STATUS, 0 };

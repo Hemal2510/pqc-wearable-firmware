@@ -1,0 +1,15 @@
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/control/address_generator.v
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/control/controller.v
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/core/base_case_multiply.v
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/core/ntt_core.v
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/interface/spi_slave.v
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/math/barrett_reduce.v
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/math/butterfly.v
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/math/gamma_rom.v
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/math/mod_add.v
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/math/mod_mult.v
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/math/mod_sub.v
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/memory/coeff_ram.v
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/memory/twiddle_rom.v
+read_verilog -ID:/pqc-wearable-firmware/fpga/rtl D:/pqc-wearable-firmware/fpga/rtl/top/ntt_top.v
+synth_ecp5 -top ntt_top -json D:/pqc-wearable-firmware/fpga/tests/orangecrab-ntt-top/ntt_top.json

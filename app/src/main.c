@@ -361,6 +361,19 @@ static void fpga_bringup(void)
             bad5, bad5 ? "FAIL" : "PASS");
     if (bad5) { fails++; }
 
+    /* ---- T6: forward + inverse NTT inside the FPGA must give back the input ---- */
+    make_poly(tp_in, 4);
+    int r6 = ntt_roundtrip(tp_in, tp_hw);
+    int bad6 = (r6 < 0) ? NTT_N : count_mismatch(tp_hw, tp_in, "roundtrip");
+
+    LOG_INF("[T6] forward + inverse NTT on the FPGA gives back the input: %d mismatches -> %s",
+            bad6, bad6 ? "FAIL" : "PASS");
+    if (bad6)
+    {
+        fails++;
+        LOG_ERR("  hint: T6 needs the v4 bitstream (inverse command + DONE-flag fix)");
+    }
+
     if (fails == 0)
     {
         LOG_INF("RESULT: ALL TESTS PASSED");

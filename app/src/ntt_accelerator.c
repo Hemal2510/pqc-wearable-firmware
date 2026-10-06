@@ -87,6 +87,44 @@ int ntt_compute(const uint16_t *poly_in, uint16_t *poly_out)
     return 0;
 }
 
+/* ---- forward + inverse inside the FPGA ----------------------------------------- */
+int ntt_roundtrip(const uint16_t *poly_in, uint16_t *poly_out)
+{
+    int ret = fpga_write_poly(poly_in);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    ret = fpga_start();
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    ret = fpga_wait_done(100);
+    if (ret < 0)
+    {
+        LOG_ERR("forward NTT did not finish");
+        return ret;
+    }
+
+    ret = fpga_start_inv();
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    ret = fpga_wait_done(100);
+    if (ret < 0)
+    {
+        LOG_ERR("inverse NTT did not finish");
+        return ret;
+    }
+
+    return fpga_read_poly(poly_out);
+}
+
 /* ---- Software reference: FIPS 203, Algorithm 9 ------------------------------ */
 static uint16_t zetas[128];
 static bool     zetas_ready;
