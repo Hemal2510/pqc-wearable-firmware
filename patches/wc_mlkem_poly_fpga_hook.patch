@@ -1,0 +1,40 @@
+diff --git "a/wolfssl\\wolfcrypt\\src\\wc_mlkem_poly.c" "b/wolfssl\\wolfcrypt\\src\\wc_mlkem_poly.c"
+index aa3d783..0845a3e 100644
+--- "a/wolfssl\\wolfcrypt\\src\\wc_mlkem_poly.c"
++++ "b/wolfssl\\wolfcrypt\\src\\wc_mlkem_poly.c"
+@@ -212,8 +212,17 @@ const sword16 zetas[MLKEM_N / 2] = {
+  *
+  * @param  [in, out]  r  Polynomial to transform.
+  */
++#ifdef USE_FPGA_NTT
++extern int g_fpga_ntt_enable;
++extern int fpga_mlkem_ntt(sword16* r);
++#endif
+ static void mlkem_ntt(sword16* r)
+ {
++#ifdef USE_FPGA_NTT
++    if (g_fpga_ntt_enable && fpga_mlkem_ntt(r) == 0) {
++        return;
++    }
++#endif
+ #ifdef WOLFSSL_MLKEM_SMALL
+     unsigned int len;
+     unsigned int k;
+@@ -588,8 +597,17 @@ const sword16 zetas_inv[MLKEM_N / 2] = {
+  *
+  * @param  [in, out]  r  Polynomial to transform.
+  */
++#ifdef USE_FPGA_NTT
++extern int g_fpga_ntt_enable;
++extern int fpga_mlkem_invntt(sword16* r);
++#endif
+ static void mlkem_invntt(sword16* r)
+ {
++#ifdef USE_FPGA_NTT
++    if (g_fpga_ntt_enable && fpga_mlkem_invntt(r) == 0) {
++        return;
++    }
++#endif
+ #ifdef WOLFSSL_MLKEM_SMALL
+     unsigned int len;
+     unsigned int k;

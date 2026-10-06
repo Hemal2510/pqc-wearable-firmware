@@ -12,6 +12,8 @@ set(WOLFSSL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../wolfssl)
 # Tell wolfSSL to use our custom configuration
 target_compile_definitions(app PRIVATE
     WOLFSSL_USER_SETTINGS
+    USE_FPGA_NTT
+    MLKEM_FPGA_TEST
 )
 
 # Include directories
@@ -49,7 +51,8 @@ target_sources(app PRIVATE
 
     src/fpga_bridge.c
     src/ntt_accelerator.c
-
+    src/fpga_mlkem_hook.c
+    src/mlkem_fpga_test.c
     src/ble_manager.c
 
     # wolfSSL
