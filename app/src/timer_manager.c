@@ -6,7 +6,7 @@ LOG_MODULE_REGISTER(timer_manager, LOG_LEVEL_INF);
 /* Timer Expiry Callback */
 static void timer_expiry(struct k_timer *timer)
 {
-    LOG_INF("Timer expired!");
+    LOG_DBG("Timer expired!");
 }
 
 /* Timer Stop Callback */
