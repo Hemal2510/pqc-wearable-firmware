@@ -54,6 +54,7 @@ target_sources(app PRIVATE
     src/fpga_mlkem_hook.c
     src/mlkem_fpga_test.c
     src/ble_manager.c
+    src/fpga_clock_sweep.c
 
     # wolfSSL
     ${WOLFSSL_DIR}/wolfcrypt/src/random.c

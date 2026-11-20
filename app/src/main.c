@@ -34,6 +34,8 @@ LOG_MODULE_REGISTER(main_module, LOG_LEVEL_INF);
  */
 #define FPGA_BRINGUP 1
 
+#define FPGA_SWEEP 1
+
 #if SENSOR_BRINGUP
 static void sensor_bringup_init(void)
 {
@@ -210,14 +212,17 @@ static uint32_t us_since(uint32_t c0)
 #define MS_INT(us)  ((unsigned)((us) / 1000))
 #define MS_FRAC(us) ((unsigned)(((us) % 1000) / 100))
 
+#if FPGA_SWEEP
+void fpga_clock_sweep(void);   /* app/src/fpga_clock_sweep.c */
+#endif
+
 static void fpga_bringup(void)
 {
     int fails = 0;
     uint32_t c0;
 
     LOG_INF("*** FPGA BRING-UP MODE ***");
-    LOG_INF("Wiring: SCK=P1.15  MOSI=P1.13  MISO=P1.14  CS=P0.11  + common GND");
-
+   LOG_INF("Wiring: SCK=P1.15  MOSI=P1.13  MISO=P1.14  CS=P1.12  + common GND");
     if (spi_manager_init() < 0)
     {
         LOG_ERR("SPI init failed");
@@ -374,9 +379,12 @@ static void fpga_bringup(void)
         LOG_ERR("  hint: T6 needs the v4 bitstream (inverse command + DONE-flag fix)");
     }
 
-    if (fails == 0)
+        if (fails == 0)
     {
         LOG_INF("RESULT: ALL TESTS PASSED");
+#if FPGA_SWEEP
+        fpga_clock_sweep();
+#endif
     }
     else
     {
@@ -389,7 +397,6 @@ static void fpga_bringup(void)
     }
 }
 #endif /* FPGA_BRINGUP */
-
 int main(void)
 {
     int ret;

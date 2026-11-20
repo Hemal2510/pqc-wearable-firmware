@@ -9,9 +9,8 @@
 LOG_MODULE_REGISTER(spi_manager, LOG_LEVEL_INF);
 
 /*
- * Chip select: default P0.11 (same pin as cs-gpios in the overlay).
- * We drive it ourselves, so every FPGA command is exactly ONE CS frame
- * (that is what the FPGA's spi_slave expects).
+ * Chip select: we drive it ourselves, so every FPGA command is exactly ONE
+ * CS frame (that is what the FPGA's spi_slave expects).
  *
  * To use another DK pin change these two lines:
  *   gpio0 = pins named P0.xx,  gpio1 = pins named P1.xx
@@ -27,12 +26,21 @@ LOG_MODULE_REGISTER(spi_manager, LOG_LEVEL_INF);
 static const struct device *spi_dev;
 static const struct device *gpio0_dev;
 
-/* SPI mode 0 (CPOL=0, CPHA=0), MSB first, 8-bit words */
-static struct spi_config spi_cfg = {
+/*
+ * SPI mode 0 (CPOL=0, CPHA=0), MSB first, 8-bit words.
+ *
+ * Two config structs on purpose: the Zephyr SPI driver only re-applies a
+ * config (including a new frequency) when it sees a DIFFERENT config
+ * pointer. Editing .frequency in one static struct would silently keep the
+ * old clock. set_frequency() therefore alternates between a and b.
+ */
+static struct spi_config spi_cfg_a = {
     .frequency = SPI_DEFAULT_HZ,
     .operation = SPI_WORD_SET(8) | SPI_TRANSFER_MSB | SPI_OP_MODE_MASTER,
     .slave     = 0,
 };
+static struct spi_config spi_cfg_b;
+static struct spi_config *spi_cfg_p = &spi_cfg_a;
 
 /* ---- Init ---------------------------------------------------------- */
 int spi_manager_init(void)
@@ -63,20 +71,27 @@ int spi_manager_init(void)
     }
 
     LOG_INF("SPI device ready: mode 0, %u Hz, CS pin %d driven by software",
-            (unsigned)spi_cfg.frequency, FPGA_CS_PIN);
+            (unsigned)spi_cfg_p->frequency, FPGA_CS_PIN);
 
     return 0;
 }
 
 int spi_manager_set_frequency(uint32_t hz)
 {
-    spi_cfg.frequency = hz;
+    struct spi_config *next = (spi_cfg_p == &spi_cfg_a) ? &spi_cfg_b : &spi_cfg_a;
+
+    *next = *spi_cfg_p;
+    next->frequency = hz;
+    spi_cfg_p = next;
+
+    LOG_INF("SPI clock set to %u Hz", (unsigned)hz);
+
     return 0;
 }
 
 uint32_t spi_manager_get_frequency(void)
 {
-    return spi_cfg.frequency;
+    return spi_cfg_p->frequency;
 }
 
 /* ---- One CS frame --------------------------------------------------- */
@@ -91,7 +106,7 @@ int spi_manager_frame(const uint8_t *tx, uint8_t *rx, size_t len)
     gpio_pin_set_raw(gpio0_dev, FPGA_CS_PIN, 0);     /* select   */
     k_busy_wait(CS_SETUP_US);
 
-    int ret = spi_transceive(spi_dev, &spi_cfg,
+    int ret = spi_transceive(spi_dev, spi_cfg_p,
                              tx ? &txs : NULL,
                              rx ? &rxs : NULL);
 

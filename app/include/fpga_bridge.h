@@ -43,4 +43,17 @@ int     fpga_bridge_wait_done(void);
 int     fpga_bridge_reset(void);
 uint8_t fpga_bridge_get_status(void);
 
+void fpga_stats_reset(void);
+void fpga_stats_print(const char *tag);
+
+/* v5 bitstream: burst frames, fast status, soft reset */
+void fpga_bridge_set_burst(bool on);     /* false = per-coefficient protocol (v4/v5), true = burst (v5 only) */
+bool fpga_bridge_get_burst(void);
+int  fpga_soft_reset(void);              /* v5 only */
+ 
+/* measurement helpers */
+void fpga_stats_reset(void);
+void fpga_stats_get(uint32_t *load_us, uint32_t *core_us, uint32_t *read_us, uint32_t *frames);
+void fpga_stats_print(const char *tag);
+
 #endif

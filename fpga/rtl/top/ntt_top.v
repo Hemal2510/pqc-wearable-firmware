@@ -1,7 +1,12 @@
 `include "params.vh"
 
 // ---------------------------------------------------------------------
-// ntt_top  (v3)
+// ntt_top  (v5)
+//
+// Same as v4 plus:
+//   * soft reset: SPI command 0x0F resets the controller (busy/done/FSM)
+//     without power-cycling the board. The SPI slave itself is never held
+//     in reset by it, so the command always gets through.
 //
 // 1) Own power-on reset; the external `rst` pin is ignored (it is the
 //    board's active-LOW reset line, which idles HIGH).
@@ -29,7 +34,7 @@ module ntt_top #(
     output wire rgb_led0_g,
     output wire rgb_led0_b,
 
-    output wire done_irq    // v4: high while a finished result is waiting (use as an nRF interrupt)
+    output wire done_irq    // high while a finished result is waiting (use as an nRF interrupt)
 );
 
     reg [1:0] clkdiv = 2'd0;
@@ -51,6 +56,17 @@ module ntt_top #(
     wire                    done_o;
     wire                    start_inv_pulse;
     wire                    busy_o;
+    wire                    soft_rst_pulse;
+
+    // ---------------- soft reset: stretch the pulse, register it ----------------
+    reg [3:0] soft_cnt = 4'd0;
+    reg       soft_rst_r = 1'b0;
+    always @(posedge clk) begin
+        if (soft_rst_pulse)        soft_cnt <= 4'd8;
+        else if (soft_cnt != 4'd0) soft_cnt <= soft_cnt - 1'b1;
+        soft_rst_r <= (soft_cnt != 4'd0);
+    end
+    wire ctrl_rst = rst_int | soft_rst_r;
 
     spi_slave spi_inst (
         .clk(clk), .rst(rst_int),
@@ -58,11 +74,12 @@ module ntt_top #(
         .ext_we(ext_we), .ext_addr(ext_addr),
         .ext_wdata(ext_wdata), .ext_rdata(ext_rdata),
         .start_pulse(start_pulse), .start_inv_pulse(start_inv_pulse),
+        .soft_rst_pulse(soft_rst_pulse),
         .busy_i(busy_o), .done_i(done_o)
     );
 
     controller ctrl_inst (
-        .clk(clk), .rst(rst_int),
+        .clk(clk), .rst(ctrl_rst),
         .start_i(start_pulse), .start_inv_i(start_inv_pulse),
         .done_o(done_o), .busy_o(busy_o),
         .ext_we(ext_we), .ext_addr(ext_addr),
