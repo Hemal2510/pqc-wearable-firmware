@@ -1,6 +1,7 @@
 """Real cryptography fixtures and mocked BLE lifecycle tests."""
 import asyncio
 import hashlib
+import hmac
 import struct
 import tempfile
 import unittest
@@ -31,6 +32,7 @@ class CryptoTests(unittest.TestCase):
                                          ENROLLMENT_FILE=folder / "enrolled.json"))
         server.write_json_atomic(server.KEYS_FILE, dict(ek=self.server_keys[0].hex(),
                                                        dk=self.server_keys[1].hex()))
+        server.write_json_atomic(server.STATE_FILE, {"seq": {}})
         for device in (101, 202):
             server.enroll_device(str(device), hashlib.sha256(self.keys[device][0]).hexdigest())
         self.server = self.new_server()
@@ -44,12 +46,14 @@ class CryptoTests(unittest.TestCase):
         key = self.keys[device if key_device is None else key_device][0]
         self.server.handle_message(address, b"DPK\0" + struct.pack("<I", device) + key, 0)
 
-    def report(self, device, sequence, signer=None):
+    def report(self, device, sequence, signer=None, bad_tag=False):
         header = struct.pack("<III", device, sequence, 123)
         secret, ciphertext = server.ML_KEM_768.encaps(self.server.server_kyber_pk)
         key, nonce = server.derive_aead(secret, device, sequence)
         sample = bytes([0, 72, 0, 98, 0, 1, 2]) + bytes(9)
         encrypted = server.ChaCha20Poly1305(key).encrypt(nonce, sample, header)
+        if bad_tag:
+            encrypted = encrypted[:-1] + bytes([encrypted[-1] ^ 1])
         signing_key = self.keys[device if signer is None else signer][1]
         signature = server.ML_DSA_65.sign(signing_key, header + ciphertext + encrypted)
         return header + struct.pack("<1088sH64sH3309sH?", ciphertext, len(ciphertext),
@@ -123,6 +127,12 @@ class CryptoTests(unittest.TestCase):
         self.assertNotIn("C", self.server.verified_links)
         self.assertEqual(self.server.accepted, 0)
 
+    def test_signed_report_cannot_switch_device_id_on_a_link(self):
+        self.announce("A", 101)
+        self.server.process_packet("A", self.report(202, 1, signer=101), 0)
+        self.assertEqual(self.server.device_seq, {})
+        self.assertNotIn("A", self.server.verified_links)
+
     def test_enrollment_refuses_identifier_collision(self):
         fingerprint = hashlib.sha256(self.keys[303][0]).hexdigest()
         with self.assertRaises(ValueError):
@@ -139,6 +149,83 @@ class CryptoTests(unittest.TestCase):
         server.STATE_FILE.write_text("{", encoding="utf-8")
         with self.assertRaises(ValueError):
             self.new_server()
+
+    def test_missing_replay_store_refuses_existing_server_identity(self):
+        self.announce("A", 101)
+        self.server.process_packet("A", self.report(101, 1), 0)
+        server.STATE_FILE.unlink()
+        with self.assertRaisesRegex(RuntimeError, "Replay state is missing"):
+            self.new_server()
+
+    def test_invalid_replay_store_shape_and_counters_refuse_startup(self):
+        for state in ({}, [], {"seq": None}, {"seq": {"0101": 1}},
+                      {"seq": {"101": True}}, {"seq": {"101": 2**32}}):
+            with self.subTest(state=state):
+                server.write_json_atomic(server.STATE_FILE, state)
+                with self.assertRaises(ValueError):
+                    self.new_server()
+
+    def test_first_start_creates_replay_state_before_server_identity(self):
+        server.KEYS_FILE.unlink()
+        server.STATE_FILE.unlink()
+        self.new_server()
+        self.assertEqual(server.read_json(server.STATE_FILE), {"seq": {}})
+        self.assertTrue(server.KEYS_FILE.is_file())
+        self.assertEqual(self.new_server().device_seq, {})
+
+    def test_replace_failure_preserves_last_committed_counter(self):
+        self.announce("A", 101)
+        self.server.process_packet("A", self.report(101, 1), 0)
+        with patch.object(server, "replace_and_sync", side_effect=OSError("replace failed")):
+            self.server.process_packet("A", self.report(101, 2), 0)
+        self.assertEqual(self.server.device_seq, {101: 1})
+        self.assertEqual(self.server.devices[101]["accepted"], 1)
+        self.assertEqual(self.new_server().device_seq, {101: 1})
+
+    def test_valid_signature_with_bad_aead_tag_does_not_publish(self):
+        self.announce("A", 101)
+        self.server.process_packet("A", self.report(101, 1, bad_tag=True), 0)
+        self.assertEqual(self.server.accepted, 0)
+        self.assertEqual(self.server.device_seq, {})
+        self.assertEqual(server.read_json(server.STATE_FILE), {"seq": {}})
+        self.assertIsNone(self.server.devices[101]["sensor"])
+        self.assertNotIn("A", self.server.verified_links)
+        self.server.process_packet("A", self.report(101, 1), 0)
+        self.assertEqual(self.server.device_seq, {101: 1})
+
+    def test_hkdf_wire_encoding_and_domain_separation(self):
+        secret = bytes(range(32))
+        device, seq = 0x01020304, 0x05060708
+        prk = hmac.digest(b"PQCW-v1", secret, "sha256")
+        info = b"pqcw-aead\x04\x03\x02\x01\x08\x07\x06\x05"
+        first = hmac.digest(prk, info + b"\x01", "sha256")
+        second = hmac.digest(prk, first + info + b"\x02", "sha256")
+        expected = first, second[:12]
+        self.assertEqual(server.derive_aead(secret, device, seq), expected)
+        self.assertNotEqual(server.derive_aead(secret, device + 1, seq), expected)
+        self.assertNotEqual(server.derive_aead(secret, device, seq + 1), expected)
+        self.assertNotEqual(server.derive_aead(bytes(reversed(secret)), device, seq), expected)
+
+    def test_discarded_link_cannot_resume_without_identity_announcement(self):
+        self.announce("A", 101)
+        self.server.process_packet("A", self.report(101, 1), 0)
+        self.server.watch_identity.pop("A")
+        next_report = self.report(101, 2)
+        self.server.process_packet("A2", next_report, 0)
+        self.assertEqual(self.server.device_seq, {101: 1})
+        self.announce("A2", 101)
+        self.server.process_packet("A2", next_report, 0)
+        self.assertEqual(self.server.device_seq, {101: 2})
+
+    def test_same_signing_seed_reconstructs_enrolled_identity(self):
+        seed = bytes(range(32))
+        original_public, _ = server.ML_DSA_65.key_derive(seed)
+        self.keys = self.keys | {404: server.ML_DSA_65.key_derive(seed)}
+        server.enroll_device("404", hashlib.sha256(original_public).hexdigest())
+        self.server = self.new_server()
+        self.announce("D", 404)
+        self.server.process_packet("D", self.report(404, 1), 0)
+        self.assertEqual(self.server.device_seq, {404: 1})
 
     def test_missing_signature_library_requires_explicit_transport_mode(self):
         with patch.object(server, "HAVE_DSA", False):

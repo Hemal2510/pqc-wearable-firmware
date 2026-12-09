@@ -100,10 +100,32 @@ def write_json_atomic(path, data):
             json.dump(data, file, indent=2)
             file.flush()
             os.fsync(file.fileno())
-        os.replace(temporary, path)
+        replace_and_sync(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def replace_and_sync(source, destination):
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        move = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
+        move.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD)
+        move.restype = wintypes.BOOL
+        replace_existing = 0x1
+        write_through = 0x8
+        if not move(os.fspath(source), os.fspath(destination), replace_existing | write_through):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return
+
+    os.replace(source, destination)
+    directory = os.open(os.path.dirname(os.path.abspath(destination)), os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def enroll_device(raw_id, fingerprint):
@@ -243,11 +265,22 @@ class PQCServer:
 
     # ── replay state survives server restarts ──
     def _load_state(self):
-        state = read_json(STATE_FILE).get("seq", {})
-        if any(type(value) is not int or not 0 < value <= 0xffffffff
-               for value in state.values()):
+        try:
+            with open(STATE_FILE, encoding="utf-8") as file:
+                persisted = json.load(file)
+        except FileNotFoundError:
+            if os.path.exists(KEYS_FILE):
+                raise RuntimeError("Replay state is missing for the existing server key. "
+                                   "Restore the current state before starting the server.")
+            return
+        if not isinstance(persisted, dict) or not isinstance(persisted.get("seq"), dict):
             raise ValueError("Invalid replay state")
-        self.device_seq = {int(key): value for key, value in state.items()}
+        for key, value in persisted["seq"].items():
+            if (not key.isascii() or not key.isdecimal() or len(key) > 10
+                    or key != str(int(key)) or not 0 < int(key) <= 0xffffffff
+                    or type(value) is not int or not 0 < value <= 0xffffffff):
+                raise ValueError("Invalid replay state")
+            self.device_seq[int(key)] = value
 
     def _record(self, device_id, sensor=None):
         status = self.devices.setdefault(
@@ -291,6 +324,9 @@ class PQCServer:
                 raise RuntimeError(f"Could not load existing server keys: {e}") from e
 
         self.server_kyber_pk, self._dk = ML_KEM_768.keygen()
+        if not os.path.exists(STATE_FILE):
+            # A first boot interrupted between these files can safely retry.
+            write_json_atomic(STATE_FILE, {"seq": self.device_seq})
         write_json_atomic(KEYS_FILE, {"ek": self.server_kyber_pk.hex(), "dk": self._dk.hex()})
         log.info("Saved new server keypair to server_keys.json (keep this file private)")
         log.info(f"NEW server ML-KEM keypair (fingerprint 0x{zlib.crc32(self.server_kyber_pk):08x}). "
