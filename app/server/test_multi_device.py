@@ -148,6 +148,27 @@ class CryptoTests(unittest.TestCase):
 
 
 class MockedBleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_concurrent_provisioning_keeps_fragment_ids_stable(self):
+        class MockWriter:
+            mtu_size = 247
+
+            def __init__(self):
+                self.frames = []
+
+            async def write_gatt_char(self, uuid, frame, response):
+                self.frames.append(frame)
+                await asyncio.sleep(0)
+
+        instance = server.PQCServer(options(transport_test=True))
+        a, b = MockWriter(), MockWriter()
+        key_a, key_b = bytes([1]) * 1184, bytes([2]) * 1184
+        await asyncio.gather(instance.send_chunked(a, key_a), instance.send_chunked(b, key_b))
+        for writer, expected in ((a, key_a), (b, key_b)):
+            receiver = server.Reassembler()
+            for frame in writer.frames:
+                message = receiver.feed(frame)
+            self.assertEqual(message, expected)
+
     async def test_disconnect_and_reconnect_are_per_link(self):
         clients = {}
 

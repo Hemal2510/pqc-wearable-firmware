@@ -470,8 +470,9 @@ class PQCServer:
         payload = max(min(mtu - 3, 244) - CHUNK_HDR, 17)
         total = (len(data) + payload - 1) // payload
         self.tx_msg_id = (self.tx_msg_id + 1) & 0xFF
+        msg_id = self.tx_msg_id
         for i in range(total):
-            frame = bytes([self.tx_msg_id, i, total]) + data[i * payload:(i + 1) * payload]
+            frame = bytes([msg_id, i, total]) + data[i * payload:(i + 1) * payload]
             await client.write_gatt_char(RX_CHAR_UUID, frame, response=True)
         log.info(f"Sent {len(data)}B to watch in {total} chunks (MTU {mtu})")
 
