@@ -14,9 +14,8 @@ Run:      py -3.12 server.py
 Options:  --new-keys                 generate a fresh server keypair (watch must be re-paired)
           --tamper hdr|ct|data|sig   flip one bit of every packet (demo)
           --show-wire                print the crypto internals
-          --reset-state              forget replay counters (after erasing the watch)
+          --enroll DEVICE_ID SHA256  enroll using the fingerprint from trusted board UART
           --replay                   resend the first accepted packet once (replay demo)
-          --dsa-mode fips204|raw     signature convention (raw = legacy no-context, diagnosis only)
           --dsa-debug                when a signature fails, try alternative conventions
           --transport-test           BLE pipe test only
 """
@@ -28,6 +27,7 @@ import json
 import logging
 import os
 import struct
+import tempfile
 import time
 import zlib
 from datetime import datetime
@@ -82,18 +82,55 @@ OFF_SIG = OFF_ENC + MAX_SENSOR_SIZE + 2
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = os.path.join(HERE, "server_state.json")
 KEYS_FILE  = os.path.join(HERE, "server_keys.json")
+ENROLLMENT_FILE = os.path.join(HERE, "enrolled_devices.json")
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as file:
+            return json.load(file)
+    except FileNotFoundError:
+        return {}
+
+
+def write_json_atomic(path, data):
+    fd, temporary = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(data, file, indent=2)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def enroll_device(raw_id, fingerprint):
+    device_id = int(raw_id, 0)
+    digest = bytes.fromhex(fingerprint).hex()
+    if not 0 < device_id <= 0xffffffff or device_id == 0xDEADBEEF or len(digest) != 64:
+        raise ValueError("expected a device ID and a full SHA-256 fingerprint from trusted UART")
+    devices = read_json(ENROLLMENT_FILE)
+    previous = devices.get(str(device_id))
+    if previous is not None and previous != digest:
+        raise ValueError(f"device ID {device_id} is already bound to another key")
+    if any(key != str(device_id) and value == digest for key, value in devices.items()):
+        raise ValueError("this signing key is already enrolled for a different ID")
+    devices[str(device_id)] = digest
+    write_json_atomic(ENROLLMENT_FILE, devices)
 
 
 def parse_packet(data: bytes) -> Optional[dict]:
-    sig_area = len(data) - FIXED_OVERHEAD
-    if sig_area < 2000 or sig_area > 5000:
+    sig_area = 3309
+    if len(data) != FIXED_OVERHEAD + sig_area:
         return None
     fmt = f"<III{KYBER768_CT_SIZE}sH{MAX_SENSOR_SIZE}sH{sig_area}sH?"
     if struct.calcsize(fmt) != len(data):
         return None
     (device_id, seq, ts, ct, ct_len, enc, data_len, sig, sig_len, valid) = \
         struct.unpack(fmt, data)
-    if ct_len != KYBER768_CT_SIZE or data_len > MAX_SENSOR_SIZE or sig_len > sig_area:
+    if ct_len != KYBER768_CT_SIZE or data_len != 32 or sig_len != sig_area:
         return None
     return {
         "device_id": device_id, "seq_number": seq, "timestamp": ts,
@@ -150,7 +187,7 @@ class Reassembler:
         if len(data) < CHUNK_HDR:
             return None
         mid, idx, total = data[0], data[1], data[2]
-        if total == 0:
+        if total == 0 or idx >= total:
             return None
         if idx == 0 or mid != self.msg_id or total != self.total:
             if idx != 0:
@@ -174,10 +211,12 @@ class Reassembler:
 
 class PQCServer:
     def __init__(self, args):
-        self.transport_test = args.transport_test or not (HAVE_KEM and HAVE_AEAD)
+        self.transport_test = args.transport_test
+        if not self.transport_test and not (HAVE_KEM and HAVE_AEAD and HAVE_DSA):
+            raise RuntimeError("Full security requires kyber-py, cryptography, and dilithium-py")
         self.tamper = args.tamper
         self.show_wire = args.show_wire
-        self.dsa_mode = args.dsa_mode
+        self.dsa_mode = "fips204"
         self.dsa_debug = args.dsa_debug
         self.replay = args.replay
         self.new_keys = args.new_keys
@@ -185,9 +224,13 @@ class PQCServer:
 
         self.watches: Dict[str, BleakClient] = {}
         self.reasm: Dict[str, Reassembler] = {}
-        self.watch_pk: Dict[str, bytes] = {}
+        self.watch_identity: Dict[str, tuple[int, bytes]] = {}
+        self.verified_links: Dict[str, int] = {}
+        self.enrolled = {} if self.transport_test else read_json(ENROLLMENT_FILE)
+        self.devices = {}
         self.device_seq: Dict[int, int] = {}
-        self._load_state(args.reset_state)
+        if not self.transport_test:
+            self._load_state()
 
         self._dk = None
         self.server_kyber_pk = b""
@@ -199,30 +242,38 @@ class PQCServer:
         self.test_fail = 0
 
     # ── replay state survives server restarts ──
-    def _load_state(self, reset: bool):
-        if reset and os.path.exists(STATE_FILE):
-            os.remove(STATE_FILE)
-            log.info("Replay state reset")
-        try:
-            with open(STATE_FILE) as f:
-                self.device_seq = {int(k): v for k, v in json.load(f).get("seq", {}).items()}
-            if self.device_seq:
-                log.info(f"Loaded replay state: {self.device_seq}")
-        except Exception:
-            self.device_seq = {}
+    def _load_state(self):
+        state = read_json(STATE_FILE).get("seq", {})
+        if any(type(value) is not int or not 0 < value <= 0xffffffff
+               for value in state.values()):
+            raise ValueError("Invalid replay state")
+        self.device_seq = {int(key): value for key, value in state.items()}
 
-    def _save_state(self):
-        try:
-            with open(STATE_FILE, "w") as f:
-                json.dump({"seq": self.device_seq}, f)
-        except Exception as e:
-            log.warning(f"Could not save state: {e}")
+    def _record(self, device_id, sensor=None):
+        status = self.devices.setdefault(
+            device_id, {"accepted": 0, "rejected": 0, "sensor": None, "last_received": None})
+        if sensor is None:
+            status["rejected"] += 1
+        else:
+            status["accepted"] += 1
+            status["sensor"] = sensor
+            status["last_received"] = datetime.now().isoformat(timespec="seconds")
+        self.show_device(device_id)
+
+    def show_device(self, device_id):
+        status = self.devices.get(device_id, {})
+        online = device_id in self.verified_links.values()
+        sensor = status.get("sensor") or {}
+        log.info("[Device %s] %s HR=%s SpO2=%s last=%s accepted=%s rejected=%s",
+                 device_id, "online" if online else "offline",
+                 sensor.get("heart_rate", "-"), sensor.get("spo2", "-"),
+                 status.get("last_received") or "-", status.get("accepted", 0),
+                 status.get("rejected", 0))
 
     # ── keys: persistent, so the watch can pin them ──
     def generate_server_keys(self):
         if self.transport_test:
-            self.server_kyber_pk = bytes((i * 7) & 0xFF for i in range(KYBER768_PK_SIZE))
-            log.info("Transport-test mode: dummy server PK (not a valid ML-KEM key)")
+            log.info("Transport-test mode: no server public key will be sent")
             return
 
         if not self.new_keys and os.path.exists(KEYS_FILE):
@@ -231,21 +282,17 @@ class PQCServer:
                     d = json.load(f)
                 self.server_kyber_pk = bytes.fromhex(d["ek"])
                 self._dk = bytes.fromhex(d["dk"])
-                if len(self.server_kyber_pk) != KYBER768_PK_SIZE:
-                    raise ValueError("stored public key has the wrong size")
+                if len(self.server_kyber_pk) != KYBER768_PK_SIZE or len(self._dk) != 2400:
+                    raise ValueError("stored keypair has the wrong size")
                 log.info(f"Loaded server ML-KEM keypair from server_keys.json "
                          f"(fingerprint 0x{zlib.crc32(self.server_kyber_pk):08x})")
                 return
             except Exception as e:
-                log.warning(f"Could not load {KEYS_FILE}: {e} — generating a new keypair")
+                raise RuntimeError(f"Could not load existing server keys: {e}") from e
 
         self.server_kyber_pk, self._dk = ML_KEM_768.keygen()
-        try:
-            with open(KEYS_FILE, "w") as f:
-                json.dump({"ek": self.server_kyber_pk.hex(), "dk": self._dk.hex()}, f)
-            log.info("Saved new server keypair to server_keys.json (keep this file private)")
-        except Exception as e:
-            log.warning(f"Could not save keypair: {e}")
+        write_json_atomic(KEYS_FILE, {"ek": self.server_kyber_pk.hex(), "dk": self._dk.hex()})
+        log.info("Saved new server keypair to server_keys.json (keep this file private)")
         log.info(f"NEW server ML-KEM keypair (fingerprint 0x{zlib.crc32(self.server_kyber_pk):08x}). "
                  f"A watch paired to an older key must be re-paired (hold Button 1 while resetting it).")
 
@@ -255,19 +302,28 @@ class PQCServer:
             self.check_test(address, msg, elapsed)
         elif msg[:2] == b"HB" and len(msg) == 16:
             log.info(f"[{address}] heartbeat #{struct.unpack_from('<I', msg, 2)[0]}")
-        elif msg[:4] == b"DPK\x00":
-            if len(msg) == 4 + MLDSA65_PK_SIZE:
-                self.watch_pk[address] = bytes(msg[4:])
-                log.info(f"[{address}] Watch ML-DSA public key received "
-                         f"({MLDSA65_PK_SIZE}B, sha256={hashlib.sha256(msg[4:]).hexdigest()[:16]})")
-            else:
-                log.warning(f"[{address}] Bad DPK message length {len(msg)}")
+        elif msg[:4] == b"DPK\x00" and not self.transport_test:
+            if len(msg) != 8 + MLDSA65_PK_SIZE:
+                log.warning("[%s] Invalid device identity announcement", address)
+                return
+            device_id = struct.unpack_from("<I", msg, 4)[0]
+            public_key = msg[8:]
+            if self.enrolled.get(str(device_id)) != hashlib.sha256(public_key).hexdigest():
+                log.warning("[%s] Unenrolled or mismatched signing key for %s", address, device_id)
+                return
+            identity = (device_id, public_key)
+            if self.watch_identity.setdefault(address, identity) != identity:
+                log.warning("[%s] Device identity changed on an existing link", address)
+                return
+            log.info("[%s] Enrolled identity %s announced, awaiting signed report", address, device_id)
         elif not self.transport_test and len(msg) > FIXED_OVERHEAD + 2000:
             self.process_packet(address, msg, elapsed)
         else:
             log.info(f"[{address}] message {len(msg)}B: {msg[:24].hex()}")
 
     def check_test(self, address: str, msg: bytes, elapsed: float):
+        if len(msg) < 8:
+            return
         crc_calc = zlib.crc32(msg[:-4]) & 0xFFFFFFFF
         crc_rx = struct.unpack("<I", msg[-4:])[0]
         ok = crc_calc == crc_rx and all(msg[i] == (i & 0xFF) for i in range(4, len(msg) - 4))
@@ -301,32 +357,34 @@ class PQCServer:
         header = data[:12]
         results = {}
 
+        identity = self.watch_identity.get(address)
+        if identity is None or identity[0] != dev:
+            log.warning("[%s] Report does not match an enrolled identity on this link", address)
+            self.rejected += 1
+            return
+
         # 1. cheap replay pre-check (state is only committed after authentication)
         if seq <= self.device_seq.get(dev, 0):
             log.warning(f"[Device {dev}] REPLAY/out-of-order seq={seq} "
                         f"(last accepted {self.device_seq.get(dev, 0)}) — rejected")
             self.rejected += 1
+            self._record(dev)
             return
 
         # 2. ML-DSA signature over header | KEM ciphertext | encrypted data
-        pk = self.watch_pk.get(address)
-        if not HAVE_DSA:
-            results["signature"] = None
-        elif pk is None:
-            results["signature"] = False
-            log.warning("Watch public key not received yet — cannot verify signature")
-        else:
-            t0 = time.perf_counter()
-            signed_msg = header + pkt["ciphertext"] + pkt["encrypted_data"]
-            try:
-                results["signature"] = dsa_verify(pk, signed_msg, pkt["signature"], self.dsa_mode)
-            except Exception as e:
-                log.error(f"ML-DSA verify error: {e}")
-                results["signature"] = False
-            log.info(f"ML-DSA verify [{self.dsa_mode}]: {results['signature']} "
-                     f"({(time.perf_counter()-t0)*1000:.0f} ms, signed message {len(signed_msg)} B)")
-            if self.dsa_debug and not results["signature"]:
+        pk = identity[1]
+        signed_msg = header + pkt["ciphertext"] + pkt["encrypted_data"]
+        try:
+            sig_ok = dsa_verify(pk, signed_msg, pkt["signature"], self.dsa_mode)
+        except Exception as e:
+            log.error(f"ML-DSA verify error: {e}")
+            sig_ok = False
+        if not sig_ok:
+            if self.dsa_debug:
                 dsa_probe(pk, signed_msg, pkt["signature"])
+            self.rejected += 1
+            self._record(dev)
+            return
 
         # 3. ML-KEM decapsulate -> HKDF -> ChaCha20-Poly1305 decrypt + tag check
         sensor = None
@@ -340,7 +398,6 @@ class PQCServer:
                       "raw_ir": (plain[4] << 16) | (plain[5] << 8) | plain[6]}
             if self.show_wire:
                 print(f"    [wire] KEM ciphertext[0:16] = {pkt['ciphertext'][:16].hex()}...")
-                print(f"    [wire] shared secret sha256 = {hashlib.sha256(ss).hexdigest()[:24]}...")
                 print(f"    [wire] encrypted data       = {pkt['encrypted_data'][:16].hex()}")
                 print(f"    [wire] poly1305 tag         = {pkt['encrypted_data'][16:32].hex()}")
                 print(f"    [wire] signature[0:16]      = {pkt['signature'][:16].hex()}... ({len(pkt['signature'])}B)")
@@ -350,42 +407,43 @@ class PQCServer:
             log.error(f"Decapsulation/decrypt error: {e}")
             results["decrypt"] = False
 
-        sig_ok = results["signature"]
-        accepted = results["decrypt"] and (sig_ok is True or sig_ok is None)
-
-        if not accepted:
+        if not results["decrypt"]:
             self.rejected += 1
+            self._record(dev)
             print("\n" + "!" * 50)
             print("  PACKET REJECTED")
             print(f"  Device {dev}  seq {seq}")
-            print(f"  ML-DSA signature : {'✓ valid' if sig_ok else ('— not checked' if sig_ok is None else '✗ INVALID')}")
-            print(f"  ChaCha20-Poly1305: {'✓ authentic' if results['decrypt'] else '✗ TAG MISMATCH (tampered or wrong key)'}")
+            print("  ML-DSA signature : valid")
+            print("  ChaCha20-Poly1305: decryption or authentication failed")
             if self.tamper == "none" and not results["decrypt"]:
                 print("  hint: if the watch is paired to a different server key, hold Button 1")
                 print("        while resetting it to re-pair, then reconnect.")
             print("!" * 50 + "\n")
             return
 
-        self.device_seq[dev] = seq          # commit replay state only after full authentication
-        self._save_state()
+        next_state = {**self.device_seq, dev: seq}
+        try:
+            write_json_atomic(STATE_FILE, {"seq": next_state})
+        except OSError as error:
+            log.error("Replay state could not be committed: %s", error)
+            self.rejected += 1
+            self._record(dev)
+            return
+        self.device_seq = next_state
+        self.verified_links[address] = dev
+        self._record(dev, sensor)
         self.accepted += 1
 
-        if sig_ok:
-            sig_txt = ("✓ VALID (ML-DSA-65, FIPS 204)" if self.dsa_mode == "fips204"
-                       else "✓ VALID (raw/legacy no-context — NOT standard FIPS 204)")
-        else:
-            sig_txt = "— not checked"
-
         print("\n" + "=" * 50)
-        print("  PQC WEARABLE — HEALTH DATA")
+        print("  PQC WEARABLE HEALTH DATA")
         print(f"  Time:        {datetime.now().strftime('%H:%M:%S')}")
         print(f"  Device ID:   {dev}")
         print(f"  Sequence:    {seq}")
         print(f"  Heart Rate:  {sensor['heart_rate']} BPM")
         print(f"  SpO2:        {sensor['spo2']} %")
         print(f"  Raw IR:      {sensor['raw_ir']}")
-        print(f"  Signature:   {sig_txt}")
-        print("  Encryption:  ✓ authentic (ML-KEM-768 + ChaCha20-Poly1305)")
+        print("  Signature:   valid (ML-DSA-65, FIPS 204)")
+        print("  Encryption:  authenticated (ML-KEM-768 + ChaCha20-Poly1305)")
         print(f"  Accepted/rejected: {self.accepted}/{self.rejected}   (rx {elapsed*1000:.0f} ms)")
         print("=" * 50 + "\n")
 
@@ -400,6 +458,8 @@ class PQCServer:
         reasm = self.reasm.setdefault(address, Reassembler())
 
         def handler(_char, data: bytearray):
+            if self.reasm.get(address) is not reasm:
+                return
             msg = reasm.feed(bytes(data))
             if msg is not None:
                 self.handle_message(address, msg, reasm.last_elapsed)
@@ -415,21 +475,23 @@ class PQCServer:
             await client.write_gatt_char(RX_CHAR_UUID, frame, response=True)
         log.info(f"Sent {len(data)}B to watch in {total} chunks (MTU {mtu})")
 
-    async def connect_watch(self, address: str, name: str):
+    async def connect_watch(self, device, name: str):
+        address = device.address
         log.info(f"Connecting to {name} [{address}]...")
-        client = BleakClient(address)
+        client = BleakClient(device)
         try:
             await client.connect()
             log.info(f"Connected to {name} [{address}]")
             self.watches[address] = client
             self.reasm[address] = Reassembler()
-            self.watch_pk.pop(address, None)      # the watch resends its key on every connection
+            self.watch_identity.pop(address, None)
 
             await client.start_notify(TX_CHAR_UUID, self.notification_handler(address))
             log.info(f"Subscribed to {name} notifications")
 
-            log.info(f"Sending server PK (fingerprint 0x{zlib.crc32(self.server_kyber_pk):08x})...")
-            await self.send_chunked(client, self.server_kyber_pk)
+            if not self.transport_test:
+                log.info(f"Sending server PK (fingerprint 0x{zlib.crc32(self.server_kyber_pk):08x})...")
+                await self.send_chunked(client, self.server_kyber_pk)
 
             while client.is_connected:
                 await asyncio.sleep(1.0)
@@ -438,6 +500,15 @@ class PQCServer:
         finally:
             self.watches.pop(address, None)
             self.reasm.pop(address, None)
+            self.watch_identity.pop(address, None)
+            device_id = self.verified_links.pop(address, None)
+            if device_id is not None:
+                self.show_device(device_id)
+            try:
+                if client.is_connected:
+                    await client.disconnect()
+            except Exception as error:
+                log.warning("[%s] BLE cleanup failed: %s", address, error)
             log.info(f"Disconnected from {name} [{address}]")
 
     async def scan_and_connect(self):
@@ -456,7 +527,7 @@ class PQCServer:
                             continue
                         log.info(f"Found {DEVICE_NAME} [{address}]")
                         tasks[address] = asyncio.create_task(
-                            self.connect_watch(address, name or DEVICE_NAME))
+                            self.connect_watch(device, name or DEVICE_NAME))
                     for addr in [a for a, t in tasks.items() if t.done()]:
                         del tasks[addr]
                     await asyncio.sleep(2.0)
@@ -468,11 +539,7 @@ class PQCServer:
         finally:
             for t in tasks.values():
                 t.cancel()
-            for client in list(self.watches.values()):
-                try:
-                    await client.disconnect()
-                except Exception:
-                    pass
+            await asyncio.gather(*tasks.values(), return_exceptions=True)
 
     async def run(self):
         print("\n" + "=" * 50)
@@ -480,15 +547,11 @@ class PQCServer:
         print(f"  Mode: {'TRANSPORT TEST' if self.transport_test else 'FULL CRYPTO'}")
         print(f"  ML-KEM: {HAVE_KEM}  ML-DSA verify: {HAVE_DSA}  AEAD: {HAVE_AEAD}")
         print(f"  Signature convention: {self.dsa_mode}")
-        if self.dsa_mode == "raw":
-            print("  WARNING: raw mode is a diagnostic; it is not standard FIPS 204")
         if self.tamper != "none":
             print(f"  TAMPER MODE: flipping a bit in '{self.tamper}'")
         if self.replay:
             print("  REPLAY DEMO: the first accepted packet will be resent once")
         print("=" * 50 + "\n")
-        if not HAVE_DSA:
-            log.warning("dilithium-py missing: signatures will NOT be verified")
         self.generate_server_keys()
         await self.scan_and_connect()
 
@@ -500,14 +563,21 @@ async def main():
                     help="generate a fresh server keypair (a paired watch must then be re-paired)")
     ap.add_argument("--tamper", choices=["none", "hdr", "ct", "data", "sig"], default="none")
     ap.add_argument("--show-wire", action="store_true")
-    ap.add_argument("--reset-state", action="store_true",
-                    help="forget replay counters (use after erasing the watch)")
-    ap.add_argument("--dsa-mode", choices=["fips204", "raw"], default="fips204")
+    ap.add_argument("--enroll", nargs=2, metavar=("DEVICE_ID", "SHA256"),
+                    help="bind an ID to the fingerprint shown on trusted board UART and exit")
     ap.add_argument("--dsa-debug", action="store_true",
                     help="when a signature fails, try alternative verification conventions")
     ap.add_argument("--replay", action="store_true",
                     help="resend the first accepted packet once to show replay rejection")
-    await PQCServer(ap.parse_args()).run()
+    args = ap.parse_args()
+    try:
+        if args.enroll:
+            enroll_device(*args.enroll)
+            print(f"Enrolled device {args.enroll[0]}")
+            return
+        await PQCServer(args).run()
+    except (ValueError, RuntimeError, OSError) as error:
+        ap.exit(1, f"Server stopped: {error}\n")
 
 
 if __name__ == "__main__":

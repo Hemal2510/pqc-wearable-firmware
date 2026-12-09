@@ -81,3 +81,5 @@ app/build*/
 
 app/server/server_keys.json
 app/server/server_state.json
+app/server/enrolled_devices.json
+__pycache__/
