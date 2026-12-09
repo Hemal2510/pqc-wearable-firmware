@@ -65,12 +65,22 @@ static const struct bt_data sd[] = {
 
 /* ─── State ──────────────────────────────── */
 static struct bt_conn *current_conn = NULL;
+static struct k_spinlock connection_lock;
+static uint32_t connection_generation;
 static ble_rx_cb_t     rx_callback  = NULL;
 
 static K_MUTEX_DEFINE(tx_mutex);
 static uint8_t  tx_msg_id;
 static uint8_t  chunk_buf[CHUNK_BUF_SIZE];
 static uint8_t  test_buf[BLE_MAX_PACKET_SIZE];
+
+static struct bt_conn *get_connection(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+    struct bt_conn *conn = current_conn ? bt_conn_ref(current_conn) : NULL;
+    k_spin_unlock(&connection_lock, key);
+    return conn;
+}
 
 /* RX reassembly */
 static uint8_t  rx_buf[BLE_MAX_PACKET_SIZE];
@@ -225,8 +235,11 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
         return;
     }
 
-    current_conn = bt_conn_ref(conn);
     rx_reset();
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+    current_conn = bt_conn_ref(conn);
+    connection_generation++;
+    k_spin_unlock(&connection_lock, key);
     LOG_INF("BLE Connected");
 }
 
@@ -237,11 +250,13 @@ static void on_disconnected(struct bt_conn *conn,
 
     LOG_INF("BLE Disconnected (reason %d)", reason);
 
-    if (current_conn)
-    {
-        bt_conn_unref(current_conn);
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+    bool release = current_conn == conn;
+    if (release)
         current_conn = NULL;
-    }
+    k_spin_unlock(&connection_lock, key);
+    if (release)
+        bt_conn_unref(conn);
     rx_reset();
 }
 
@@ -290,45 +305,57 @@ int ble_manager_init(void)
 /* ─── Status helpers ─────────────────────── */
 bool ble_manager_is_connected(void)
 {
-    return (current_conn != NULL);
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+    bool connected = current_conn != NULL;
+    k_spin_unlock(&connection_lock, key);
+    return connected;
+}
+
+uint32_t ble_manager_connection_generation(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+    uint32_t generation = connection_generation;
+    k_spin_unlock(&connection_lock, key);
+    return generation;
+}
+
+static bool is_subscribed(struct bt_conn *conn)
+{
+    return bt_gatt_is_subscribed(conn,
+                                 &pqc_service.attrs[TX_VALUE_ATTR_IDX],
+                                 BT_GATT_CCC_NOTIFY);
 }
 
 bool ble_manager_is_ready(void)
 {
-    if (current_conn == NULL) {
+    struct bt_conn *conn = get_connection();
+    if (!conn)
         return false;
-    }
-    return bt_gatt_is_subscribed(current_conn,
-                                 &pqc_service.attrs[TX_VALUE_ATTR_IDX],
-                                 BT_GATT_CCC_NOTIFY);
+    bool ready = is_subscribed(conn);
+    bt_conn_unref(conn);
+    return ready;
 }
 
 /* ─── Send Data (chunked) ────────────────── */
 int ble_manager_send_data(const uint8_t *data,
                           uint16_t       len)
 {
-    if (current_conn == NULL)
-    {
-        LOG_WRN("BLE not connected, cannot send");
-        return -ENOTCONN;
-    }
-
     if (len == 0 || len > BLE_MAX_PACKET_SIZE)
     {
         LOG_ERR("Bad message size: %d", len);
         return -EMSGSIZE;
     }
 
-    if (!ble_manager_is_ready())
-    {
-        LOG_WRN("Client has not enabled notifications yet");
-        return -EACCES;
-    }
-
     k_mutex_lock(&tx_mutex, K_FOREVER);
 
-    int ret = 0;
-    uint16_t mtu = bt_gatt_get_mtu(current_conn);
+    struct bt_conn *conn = get_connection();
+    int ret = -ENOTCONN;
+    if (!conn)
+        goto out;
+    ret = -EACCES;
+    if (!is_subscribed(conn))
+        goto out;
+    uint16_t mtu = bt_gatt_get_mtu(conn);
     uint16_t payload = (mtu > 3 + CHUNK_HDR) ? (mtu - 3 - CHUNK_HDR) : 0;
 
     if (payload > CHUNK_BUF_SIZE - CHUNK_HDR) {
@@ -359,7 +386,7 @@ int ble_manager_send_data(const uint8_t *data,
 
         int tries = 0;
         do {
-            ret = bt_gatt_notify(current_conn,
+            ret = bt_gatt_notify(conn,
                                  &pqc_service.attrs[TX_VALUE_ATTR_IDX],
                                  chunk_buf,
                                  n + CHUNK_HDR);
@@ -379,6 +406,8 @@ int ble_manager_send_data(const uint8_t *data,
 
 out:
     k_mutex_unlock(&tx_mutex);
+    if (conn)
+        bt_conn_unref(conn);
     return ret;
 }
 
@@ -421,10 +450,12 @@ void ble_manager_notify_status(const char *status)
 
 void ble_manager_disconnect(void)
 {
-    if (current_conn)
+    struct bt_conn *conn = get_connection();
+    if (conn)
     {
-        bt_conn_disconnect(current_conn,
+        bt_conn_disconnect(conn,
                            BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+        bt_conn_unref(conn);
     }
 }
 

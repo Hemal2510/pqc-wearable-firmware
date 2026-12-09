@@ -2,6 +2,8 @@
 #define CRYPTO_MANAGER_H
 
 #include <stdint.h>
+
+uint32_t crypto_manager_device_id(void);
 #include <stddef.h>
 #include <stdbool.h>
 

@@ -13,6 +13,7 @@
 #include <wolfssl/wolfcrypt/wc_mldsa.h>
 #include <wolfssl/wolfcrypt/random.h>
 #include <wolfssl/wolfcrypt/hash.h>
+#include <wolfssl/wolfcrypt/sha256.h>
 #include <wolfssl/wolfcrypt/hmac.h>
 #include <wolfssl/wolfcrypt/chacha20_poly1305.h>
 
@@ -150,13 +151,15 @@ static int generate_kyber_keys(void)
 }
 
 /* ─── Private: Generate DSA Keys ─────────── */
-static int generate_dsa_keys(void)
+static int load_or_generate_dsa_key(void)
 {
-    int ret;
+    uint8_t seed[MLDSA_SEED_SIZE];
+    uint8_t digest[WC_SHA256_DIGEST_SIZE];
+    char fingerprint[2 * WC_SHA256_DIGEST_SIZE + 1];
+    static uint8_t public_key[WC_MLDSA_65_PUB_KEY_SIZE];
+    word32 public_len = sizeof(public_key);
 
-    LOG_INF("Generating ML-DSA-65 keypair...");
-
-    ret = wc_MlDsaKey_Init(&dsa_key, NULL, INVALID_DEVID);
+    int ret = wc_MlDsaKey_Init(&dsa_key, NULL, INVALID_DEVID);
     if (ret != 0)
     {
         LOG_ERR("ML-DSA init failed: %d", ret);
@@ -170,14 +173,34 @@ static int generate_dsa_keys(void)
         return ret;
     }
 
-    ret = wc_MlDsaKey_MakeKey(&dsa_key, &rng);
+    ret = nvs_manager_load_mldsa_seed(seed);
+    bool create = ret == -ENOENT;
+    if (create)
+        ret = wc_RNG_GenerateBlock(&rng, seed, sizeof(seed));
+    if (ret == 0)
+        ret = wc_MlDsaKey_MakeKeyFromSeed(&dsa_key, seed);
+    if (ret == 0 && create)
+        ret = nvs_manager_save_mldsa_seed(seed);
+    secure_zero(seed, sizeof(seed));
     if (ret != 0)
     {
         LOG_ERR("ML-DSA key generation failed: %d", ret);
         return ret;
     }
 
-    LOG_INF("ML-DSA-65 keypair generated");
+    ret = wc_MlDsaKey_ExportPubRaw(&dsa_key, public_key, &public_len);
+    if (ret == 0)
+        ret = wc_Sha256Hash(public_key, public_len, digest);
+    if (ret != 0)
+        return ret;
+
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < sizeof(digest); i++) {
+        fingerprint[2 * i] = hex[digest[i] >> 4];
+        fingerprint[2 * i + 1] = hex[digest[i] & 0xf];
+    }
+    fingerprint[sizeof(fingerprint) - 1] = '\0';
+    LOG_INF("ENROLL device=%u sha256=%s", device_id, fingerprint);
     return 0;
 }
 
@@ -232,19 +255,21 @@ static int load_or_generate_keys(void)
         return ret;
     }
 
-    ret = generate_dsa_keys();
+    ret = load_or_generate_dsa_key();
 
     return ret;
 }
 
 /* ─── Private: load the pinned server key ── */
-static void load_pinned_server_pk(void)
+static int load_pinned_server_pk(void)
 {
     static uint8_t tmp[KYBER768_PUBLIC_KEY_SIZE];
 
-        int ret = nvs_manager_load_server_pk(tmp, KYBER768_PUBLIC_KEY_SIZE);
+    int ret = nvs_manager_load_server_pk(tmp, sizeof(tmp));
+    if (ret < 0 && ret != -ENOENT)
+        return ret;
 
-    if (ret >= 0 && !is_all_zero(tmp, sizeof(tmp)))     /* was: ret > 0 */
+    if (ret == 0 && !is_all_zero(tmp, sizeof(tmp)))
     {
         memcpy(server_pk, tmp, sizeof(tmp));
         server_pk_loaded = true;
@@ -255,6 +280,7 @@ static void load_pinned_server_pk(void)
     {
         LOG_INF("NOT PAIRED: the first server key received will be pinned");
     }
+    return 0;
 }
 
 /* ─── Init ───────────────────────────────── */
@@ -273,8 +299,11 @@ int crypto_manager_init(void)
         return ret;
     }
 
-    nvs_manager_load_device_id(&device_id);
-    nvs_manager_load_seq_number(&seq_number);
+    ret = nvs_manager_load_device_id(&device_id);
+    if (ret == 0)
+        ret = nvs_manager_load_seq_number(&seq_number);
+    if (ret < 0)
+        return ret;
 
     LOG_INF("Device ID: %u  Seq: %u",
             device_id, seq_number);
@@ -287,7 +316,9 @@ int crypto_manager_init(void)
         return ret;
     }
 
-    load_pinned_server_pk();
+    ret = load_pinned_server_pk();
+    if (ret < 0)
+        return ret;
 
     crypto_status = CRYPTO_IDLE;
     LOG_INF("Crypto Manager initialized successfully");
@@ -299,7 +330,7 @@ int crypto_manager_init(void)
 int crypto_manager_set_server_pk(const uint8_t *pk,
                                  size_t         len)
 {
-    if (len != KYBER768_PUBLIC_KEY_SIZE)
+    if (len != KYBER768_PUBLIC_KEY_SIZE || is_all_zero(pk, len))
     {
         LOG_ERR("Invalid server PK size: %d", (int)len);
         return -EINVAL;
@@ -320,9 +351,11 @@ int crypto_manager_set_server_pk(const uint8_t *pk,
         return -EPERM;
     }
 
+    int ret = nvs_manager_save_server_pk(pk, len);
+    if (ret < 0)
+        return ret;
     memcpy(server_pk, pk, len);
     server_pk_loaded = true;
-    nvs_manager_save_server_pk(pk, len);
 
     LOG_INF("PAIRED: pinned server public key (fp 0x%08x)",
             pk_fp(pk, len));
@@ -344,9 +377,11 @@ int crypto_manager_unpair(void)
 {
     static const uint8_t zeros[KYBER768_PUBLIC_KEY_SIZE];
 
+    int ret = nvs_manager_save_server_pk(zeros, sizeof(zeros));
+    if (ret < 0)
+        return ret;
     secure_zero(server_pk, sizeof(server_pk));
     server_pk_loaded = false;
-    nvs_manager_save_server_pk(zeros, sizeof(zeros));
 
     LOG_WRN("Pairing cleared: the next server key received will be pinned");
     return 0;
@@ -375,6 +410,11 @@ void crypto_manager_get_mldsa_public_key(uint8_t *pk_out,
     }
 
     *len_out = len;
+}
+
+uint32_t crypto_manager_device_id(void)
+{
+    return device_id;
 }
 
 /* ─── Encrypt Sensor Data ──────────────────
@@ -435,7 +475,9 @@ int crypto_manager_encrypt_sensor_data(
     }
 
     /* Header first: it is authenticated (AAD) and signed */
-    nvs_manager_increment_seq(&seq_number);
+    ret = nvs_manager_increment_seq(&seq_number);
+    if (ret < 0)
+        goto error;
     packet->device_id      = device_id;
     packet->seq_number     = seq_number;
     packet->timestamp      = k_uptime_get_32();

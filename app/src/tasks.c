@@ -7,6 +7,7 @@
 #include "tasks.h"
 #include "sensor_manager.h"
 #include "crypto_manager.h"
+#include <zephyr/sys/byteorder.h>
 #include "interrupt_manager.h"
 #include "gpio_manager.h"
 #include "ble_manager.h"
@@ -321,8 +322,9 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
     ARG_UNUSED(arg3);
 
     static crypto_packet_t packet;   /* static: keep 4.5 KB off the stack */
-    static uint8_t dpk_msg[4 + 2048];
+    static uint8_t dpk_msg[8 + WC_MLDSA_65_PUB_KEY_SIZE];
     bool dpk_sent = false;
+    uint32_t announced_generation = 0;
 
     LOG_INF("BLE task started");
 
@@ -346,21 +348,26 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
         }
 
         /* Once per connection: send the watch's ML-DSA public key */
+        uint32_t generation = ble_manager_connection_generation();
         if (!ble_manager_is_ready())
         {
             dpk_sent = false;
         }
-        else if (!dpk_sent)
+        else if (!dpk_sent || announced_generation != generation)
         {
-            size_t l = sizeof(dpk_msg) - 4;
+            dpk_sent = false;
+            size_t l = sizeof(dpk_msg) - 8;
 
             memcpy(dpk_msg, "DPK\0", 4);
-            crypto_manager_get_mldsa_public_key(dpk_msg + 4, &l);
+            sys_put_le32(crypto_manager_device_id(), dpk_msg + 4);
+            crypto_manager_get_mldsa_public_key(dpk_msg + 8, &l);
 
-            if (l > 0 && ble_manager_send_data(dpk_msg, 4 + l) == 0)
+            if (l == WC_MLDSA_65_PUB_KEY_SIZE &&
+                ble_manager_send_data(dpk_msg, 8 + l) == 0)
             {
                 LOG_INF("Watch ML-DSA public key sent (%u B)", (unsigned)l);
                 dpk_sent = true;
+                announced_generation = generation;
             }
         }
 
@@ -370,9 +377,10 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
         }
 
 #if BLE_SEND_ENABLED
-        if (!ble_manager_is_ready())
+        if (!ble_manager_is_ready() || !dpk_sent ||
+            announced_generation != ble_manager_connection_generation())
         {
-            LOG_WRN("No subscribed laptop, packet dropped (seq=%u)",
+            LOG_WRN("BLE identity not announced, packet dropped (seq=%u)",
                     packet.seq_number);
             continue;
         }

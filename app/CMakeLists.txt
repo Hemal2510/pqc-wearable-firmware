@@ -7,7 +7,11 @@ project(pqc_wearable_firmware)
 # ==========================================================
 # wolfSSL
 # ==========================================================
-set(WOLFSSL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../wolfssl)
+if(DEFINED ENV{PQC_WOLFSSL_DIR})
+    set(WOLFSSL_DIR "$ENV{PQC_WOLFSSL_DIR}")
+else()
+    set(WOLFSSL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../wolfssl")
+endif()
 
 # Tell wolfSSL to use our custom configuration
 target_compile_definitions(app PRIVATE
