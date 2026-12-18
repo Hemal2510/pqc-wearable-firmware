@@ -7,7 +7,7 @@ project(pqc_wearable_firmware)
 # ==========================================================
 # wolfSSL
 # ==========================================================
-set(WOLFSSL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../wolfssl)
+set(WOLFSSL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../wolfssl" CACHE PATH "wolfSSL source checkout")
 
 # Tell wolfSSL to use our custom configuration
 target_compile_definitions(app PRIVATE
@@ -75,3 +75,4 @@ target_sources(app PRIVATE
     ${WOLFSSL_DIR}/wolfcrypt/src/chacha20_poly1305.c
     ${WOLFSSL_DIR}/wolfcrypt/src/hmac.c
 )
+target_sources_ifdef(CONFIG_WEARABLE_MEASUREMENT app PRIVATE src/measurement_gpio.c)

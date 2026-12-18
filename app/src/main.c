@@ -2,6 +2,7 @@
 #include <zephyr/logging/log.h>
 
 #include "tasks.h"
+#include "measurement_gpio.h"
 #include "gpio_manager.h"
 #include "spi_manager.h"
 #include "uart_manager.h"
@@ -103,6 +104,14 @@ int main(void)
 {
     int ret;
 
+#ifdef CONFIG_WEARABLE_MEASUREMENT
+    ret = measurement_gpio_init();
+    if (ret < 0) {
+        return ret;
+    }
+    measurement_gpio_set(MEASUREMENT_INIT, true);
+#endif
+
     LOG_INF("=================================");
     LOG_INF("PQC Wearable Firmware Booting");
     LOG_INF("=================================");
@@ -176,6 +185,8 @@ int main(void)
     LOG_INF("=================================");
     LOG_INF("System Initialization Complete");
     LOG_INF("=================================");
+
+    measurement_gpio_set(MEASUREMENT_INIT, false);
 
     /* -- Start RTOS Threads -- */
     start_tasks();

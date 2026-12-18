@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "tasks.h"
+#include "measurement_gpio.h"
 #include "sensor_manager.h"
 #include "crypto_manager.h"
 #include "interrupt_manager.h"
@@ -190,7 +191,9 @@ static void sensor_task(void *arg1, void *arg2, void *arg3)
     {
         k_msleep(20);
 
+        measurement_gpio_set(MEASUREMENT_SENSOR, true);
         sensor_data_t data = sensor_manager_read();
+        measurement_gpio_set(MEASUREMENT_SENSOR, false);
 
         /* status LEDs follow what the sensor is doing */
         {
@@ -285,14 +288,17 @@ static void crypto_task(void *arg1, void *arg2, void *arg3)
 
         LOG_INF("Encrypting sensor data...");
 
+        measurement_gpio_set(MEASUREMENT_CRYPTO, true);
         int ret = crypto_manager_encrypt_sensor_data(&data, &packet);
         if (ret < 0)
         {
+            measurement_gpio_set(MEASUREMENT_CRYPTO, false);
             LOG_ERR("Encryption failed: %d", ret);
             continue;
         }
 
         ret = crypto_manager_sign_packet(&packet);
+        measurement_gpio_set(MEASUREMENT_CRYPTO, false);
         if (ret < 0)
         {
             LOG_ERR("Signing failed: %d", ret);
@@ -377,8 +383,10 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
             continue;
         }
 
+        measurement_gpio_set(MEASUREMENT_BLE_SUBMIT, true);
         int ret = ble_manager_send_data((const uint8_t *)&packet,
                                         sizeof(packet));
+        measurement_gpio_set(MEASUREMENT_BLE_SUBMIT, false);
         if (ret < 0)
         {
             LOG_ERR("BLE send failed (%d)", ret);

@@ -1,0 +1,7 @@
+mainmenu "PQC Wearable Firmware"
+
+source "Kconfig.zephyr"
+
+config WEARABLE_MEASUREMENT
+    bool "Expose wearable measurement GPIO windows"
+    depends on BOARD_NRF5340DK && GPIO

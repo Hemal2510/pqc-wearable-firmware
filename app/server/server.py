@@ -180,6 +180,7 @@ class PQCServer:
         self.dsa_mode = args.dsa_mode
         self.dsa_debug = args.dsa_debug
         self.replay = args.replay
+        self.measurement_events = getattr(args, "measurement_events", None)
         self.new_keys = args.new_keys
         self._replayed = False
 
@@ -290,11 +291,13 @@ class PQCServer:
         return bytes(b)
 
     def process_packet(self, address: str, data: bytes, elapsed: float):
+        received_ns = time.monotonic_ns() if self.measurement_events else None
         data = self.apply_tamper(data)
         pkt = parse_packet(data)
         if pkt is None or not pkt["valid"]:
             log.error(f"[{address}] Unparseable or invalid packet ({len(data)}B)")
             self.rejected += 1
+            self.record_measurement(received_ns, elapsed, len(data), "invalid")
             return
 
         dev, seq = pkt["device_id"], pkt["seq_number"]
@@ -306,6 +309,7 @@ class PQCServer:
             log.warning(f"[Device {dev}] REPLAY/out-of-order seq={seq} "
                         f"(last accepted {self.device_seq.get(dev, 0)}) — rejected")
             self.rejected += 1
+            self.record_measurement(received_ns, elapsed, len(data), "sequence_rejected", pkt)
             return
 
         # 2. ML-DSA signature over header | KEM ciphertext | encrypted data
@@ -355,6 +359,7 @@ class PQCServer:
 
         if not accepted:
             self.rejected += 1
+            self.record_measurement(received_ns, elapsed, len(data), "auth_rejected", pkt, sig_ok)
             print("\n" + "!" * 50)
             print("  PACKET REJECTED")
             print(f"  Device {dev}  seq {seq}")
@@ -369,6 +374,7 @@ class PQCServer:
         self.device_seq[dev] = seq          # commit replay state only after full authentication
         self._save_state()
         self.accepted += 1
+        self.record_measurement(received_ns, elapsed, len(data), "accepted", pkt, sig_ok)
 
         if sig_ok:
             sig_txt = ("✓ VALID (ML-DSA-65, FIPS 204)" if self.dsa_mode == "fips204"
@@ -396,6 +402,26 @@ class PQCServer:
             self.process_packet(address, data, elapsed)
 
     # ── BLE plumbing ──
+    def record_measurement(self, received_ns, elapsed, size, status, packet=None, signature=None):
+        if received_ns is None:
+            return
+        event = {
+            "received_monotonic_ns": received_ns,
+            "decision_monotonic_ns": time.monotonic_ns(),
+            "reassembly_s": elapsed,
+            "packet_bytes": size,
+            "status": status,
+            "signature_verified": signature,
+        }
+        if packet is not None:
+            event.update(device_id=packet["device_id"], sequence=packet["seq_number"],
+                         device_uptime_ms=packet["timestamp"])
+        try:
+            with open(self.measurement_events, "a", encoding="utf-8") as stream:
+                stream.write(json.dumps(event) + "\n")
+        except OSError as exc:
+            log.error("Measurement event write failed: %s", exc)
+
     def notification_handler(self, address: str):
         reasm = self.reasm.setdefault(address, Reassembler())
 
@@ -507,7 +533,14 @@ async def main():
                     help="when a signature fails, try alternative verification conventions")
     ap.add_argument("--replay", action="store_true",
                     help="resend the first accepted packet once to show replay rejection")
-    await PQCServer(ap.parse_args()).run()
+    ap.add_argument("--measurement-events", help="append packet outcomes to a JSONL file")
+    args = ap.parse_args()
+    if args.measurement_events and (
+        not HAVE_DSA or args.dsa_mode != "fips204" or args.transport_test
+        or args.tamper != "none" or args.replay
+    ):
+        ap.error("measurement events require normal reporting with FIPS 204 verification")
+    await PQCServer(args).run()
 
 
 if __name__ == "__main__":
