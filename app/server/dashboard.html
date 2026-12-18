@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PQC Wearable Monitor</title>
+<style>
+:root { color-scheme: dark; font: 16px system-ui, sans-serif; color: #e3edf4; background: #0c131c; }
+body { max-width: 64rem; margin: 0 auto; padding: clamp(1rem, 5vw, 4rem); }
+header { border-bottom: 1px solid #304354; margin-bottom: 2rem; }
+h1 { margin: 0; font-size: clamp(1.8rem, 5vw, 3rem); }
+h2 { margin-top: 2rem; font-size: 1.2rem; }
+article { background: #14212e; border: 1px solid #304354; border-radius: .7rem; padding: 1.2rem; }
+article h3 { margin: 0; }
+#devices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem; }
+p, dt, li { color: #afc0cd; }
+dl { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; margin-bottom: 0; }
+dt { font-size: .83rem; }
+dd { margin: .2rem 0 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.live { color: #75e6b3; }
+.pending { color: #f4cf83; }
+button, select { font: inherit; color: inherit; background: #14212e; border: 1px solid #496174;
+  border-radius: .4rem; padding: .45rem .65rem; }
+button:disabled { opacity: .5; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+.table-scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: .55rem; text-align: left; white-space: nowrap; border-bottom: 1px solid #304354; }
+th { color: #afc0cd; }
+</style>
+<body>
+<header><h1>PQC Wearable Monitor</h1><p id="server" role="status">Waiting for the server</p></header>
+<main>
+  <h2>Enrolled wearables</h2>
+  <div id="devices"></div>
+  <section id="unidentified" hidden>
+    <h2>Unverified BLE links</h2>
+    <ul id="links"></ul>
+  </section>
+  <section>
+    <h2>Authenticated reading history</h2>
+    <div class="toolbar">
+      <label for="history-device">Wearable</label>
+      <select id="history-device"><option value="">Select a device</option></select>
+      <button id="latest" type="button" disabled>Latest</button>
+      <button id="older" type="button" disabled>Older readings</button>
+    </div>
+    <p id="history-status" role="status">Choose a wearable to see its saved readings.</p>
+    <div class="table-scroll" id="history-data" hidden>
+      <table>
+        <thead><tr><th scope="col">Received</th><th scope="col">Sequence</th>
+          <th scope="col">Heart rate</th><th scope="col">SpO₂</th><th scope="col">Raw IR</th></tr></thead>
+        <tbody id="history-rows"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script>
+const element = (tag, text) => {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+};
+
+function card(device) {
+  const article = document.createElement("article");
+  const {address, authenticated, sensor, sample_age_seconds: age} = device;
+  const fresh = authenticated && age != null && age <= device.fresh_seconds;
+  const state = !address ? "Offline" : !authenticated ? "Connected · awaiting signed report"
+    : fresh ? "Authenticated · receiving readings" : "Authenticated · no recent reading";
+  const label = element("p", state);
+  label.className = fresh ? "live" : "pending";
+  article.append(element("h3", `Device ${device.id}`), label);
+  const detail = document.createElement("dl");
+  const values = [
+    ["Heart rate", sensor ? `${sensor.heart_rate} BPM` : "—"],
+    ["SpO₂", sensor ? `${sensor.spo2}%` : "—"],
+    ["Raw IR", sensor?.raw_ir], ["Last accepted sequence", device.sequence],
+    ["Last authenticated reading", device.last_received?.replace("T", " ")],
+    ["Accepted / rejected", `${device.accepted} / ${device.rejected}`],
+    ["BLE link", address ? "Connected" : "Offline"],
+    ["Server ML-KEM key", device.server_key_sent ? "Sent on this link" : "—"],
+    ["ML-KEM + AEAD", authenticated ? "Report authenticated" : "Awaiting verified report"],
+    ["ML-DSA-65", authenticated ? "Signature verified" : "Awaiting verified report"],
+    ["Latest report request", device.request_status],
+  ];
+  for (const [key, value] of values) {
+    const row = document.createElement("div");
+    row.append(element("dt", key), element("dd", value ?? "—"));
+    detail.append(row);
+  }
+  article.append(detail);
+  return article;
+}
+
+const picker = document.querySelector("#history-device");
+const latest = document.querySelector("#latest");
+const older = document.querySelector("#older");
+const historyStatus = document.querySelector("#history-status");
+let nextBefore = null;
+let requestNumber = 0;
+
+async function loadHistory(before) {
+  const request = ++requestNumber;
+  const device = picker.value;
+  older.disabled = true;
+  document.querySelector("#history-data").hidden = true;
+  if (!device) {
+    historyStatus.textContent = "Choose a wearable to see its saved readings.";
+    return;
+  }
+  historyStatus.textContent = "Loading readings…";
+  try {
+    const query = new URLSearchParams({device});
+    if (before !== null) query.set("before", before);
+    const response = await fetch(`/api/history?${query}`, {cache: "no-store"});
+    if (!response.ok) throw new Error("History unavailable");
+    const data = await response.json();
+    if (request !== requestNumber) return;
+    nextBefore = data.next_before;
+    older.disabled = nextBefore === null;
+    historyStatus.textContent = data.readings.length
+      ? `Showing ${data.readings.length} saved readings`
+      : "No saved readings for this wearable yet.";
+    document.querySelector("#history-rows").replaceChildren(...data.readings.map(reading => {
+      const row = document.createElement("tr");
+      for (const value of [reading.received_at.replace("T", " "), reading.sequence,
+                           `${reading.heart_rate} BPM`, `${reading.spo2}%`, reading.raw_ir]) {
+        row.append(element("td", value));
+      }
+      return row;
+    }));
+    document.querySelector("#history-data").hidden = data.readings.length === 0;
+  } catch {
+    if (request === requestNumber) historyStatus.textContent = "History unavailable. Try Latest again.";
+  }
+}
+
+picker.addEventListener("change", () => {
+  latest.disabled = !picker.value;
+  loadHistory(null);
+});
+latest.addEventListener("click", () => loadHistory(null));
+older.addEventListener("click", () => loadHistory(nextBefore));
+
+async function refresh() {
+  try {
+    const response = await fetch("/api/status", {cache: "no-store"});
+    if (!response.ok) throw new Error("Status unavailable");
+    const data = await response.json();
+    document.querySelector("#server").textContent = `${data.mode} · ${data.connections} BLE connections`;
+    document.querySelector("#devices").replaceChildren(
+      ...(data.devices.length ? data.devices.map(card) : [element("p", "No wearables enrolled.")]));
+    for (const {id} of data.devices) {
+      if (!Array.from(picker.options).some(option => option.value === String(id))) {
+        picker.add(new Option(`Device ${id}`, id));
+      }
+    }
+    document.querySelector("#unidentified").hidden = data.unidentified.length === 0;
+    document.querySelector("#links").replaceChildren(
+      ...data.unidentified.map(link => element("li", `${link.address} · ${link.status}`)));
+  } catch {
+    document.querySelector("#server").textContent = "Server unavailable. Readings below are from the last update.";
+  } finally {
+    window.setTimeout(refresh, 2000);
+  }
+}
+refresh();
+</script>
+</body>
+</html>

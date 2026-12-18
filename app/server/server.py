@@ -26,8 +26,10 @@ import hashlib
 import json
 import logging
 import os
+import secrets
 import struct
 import tempfile
+from sqlite3 import Error as SqliteError
 import time
 import zlib
 from datetime import datetime
@@ -82,6 +84,15 @@ OFF_SIG = OFF_ENC + MAX_SENSOR_SIZE + 2
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = os.path.join(HERE, "server_state.json")
 KEYS_FILE  = os.path.join(HERE, "server_keys.json")
+REPORT_INTERVAL_SECONDS = 15
+REPORT_TIMEOUT_SECONDS = 7
+REPORT_STATUS = {
+    1: "Watch reports no valid sensor sample",
+    2: "Watch reports the server key is unavailable",
+    3: "Watch was busy",
+    4: "Watch could not prepare the report in time",
+    5: "Watch could not send the full BLE report",
+}
 ENROLLMENT_FILE = os.path.join(HERE, "enrolled_devices.json")
 
 
@@ -248,6 +259,13 @@ class PQCServer:
         self.reasm: Dict[str, Reassembler] = {}
         self.watch_identity: Dict[str, tuple[int, bytes]] = {}
         self.verified_links: Dict[str, int] = {}
+        self.identity_errors: Dict[str, str] = {}
+        self.key_sent: set[str] = set()
+        self.reading_history = None
+        self.scheduled = getattr(args, "scheduled_reports", False)
+        self.report_interval = getattr(args, "report_interval", REPORT_INTERVAL_SECONDS)
+        self.pending_report = None
+        self.poll_status = {}
         self.enrolled = {} if self.transport_test else read_json(ENROLLMENT_FILE)
         self.devices = {}
         self.device_seq: Dict[int, int] = {}
@@ -291,6 +309,7 @@ class PQCServer:
             status["accepted"] += 1
             status["sensor"] = sensor
             status["last_received"] = datetime.now().isoformat(timespec="seconds")
+            status["received_monotonic"] = time.monotonic()
         self.show_device(device_id)
 
     def show_device(self, device_id):
@@ -340,18 +359,28 @@ class PQCServer:
             log.info(f"[{address}] heartbeat #{struct.unpack_from('<I', msg, 2)[0]}")
         elif msg[:4] == b"DPK\x00" and not self.transport_test:
             if len(msg) != 8 + MLDSA65_PK_SIZE:
+                self.identity_errors[address] = "Invalid identity announcement"
                 log.warning("[%s] Invalid device identity announcement", address)
                 return
             device_id = struct.unpack_from("<I", msg, 4)[0]
             public_key = msg[8:]
             if self.enrolled.get(str(device_id)) != hashlib.sha256(public_key).hexdigest():
+                self.identity_errors[address] = "Unenrolled or mismatched signing key"
                 log.warning("[%s] Unenrolled or mismatched signing key for %s", address, device_id)
                 return
             identity = (device_id, public_key)
             if self.watch_identity.setdefault(address, identity) != identity:
                 log.warning("[%s] Device identity changed on an existing link", address)
                 return
+            self.identity_errors.pop(address, None)
             log.info("[%s] Enrolled identity %s announced, awaiting signed report", address, device_id)
+        elif self.scheduled and len(msg) == 9 and msg[:4] == b"RSTS":
+            request_id, code = struct.unpack_from("<IB", msg, 4)
+            pending = self.pending_report
+            # Status describes this request only; it never authenticates data or identity.
+            if (pending is not None and pending[0] == address and pending[2] == request_id
+                    and code in REPORT_STATUS and not pending[3].done()):
+                pending[3].set_result(REPORT_STATUS[code])
         elif not self.transport_test and len(msg) > FIXED_OVERHEAD + 2000:
             self.process_packet(address, msg, elapsed)
         else:
@@ -424,6 +453,7 @@ class PQCServer:
 
         # 3. ML-KEM decapsulate -> HKDF -> ChaCha20-Poly1305 decrypt + tag check
         sensor = None
+        request_id = 0
         try:
             ss = ML_KEM_768.decaps(self._dk, pkt["ciphertext"])
             key, nonce = derive_aead(ss, dev, seq)
@@ -432,6 +462,7 @@ class PQCServer:
             sensor = {"heart_rate": (plain[0] << 8) | plain[1],
                       "spo2": (plain[2] << 8) | plain[3],
                       "raw_ir": (plain[4] << 16) | (plain[5] << 8) | plain[6]}
+            request_id = struct.unpack_from("<I", plain, 7)[0]
             if self.show_wire:
                 print(f"    [wire] KEM ciphertext[0:16] = {pkt['ciphertext'][:16].hex()}...")
                 print(f"    [wire] encrypted data       = {pkt['encrypted_data'][:16].hex()}")
@@ -457,6 +488,14 @@ class PQCServer:
             print("!" * 50 + "\n")
             return
 
+        pending = self.pending_report
+        if self.scheduled and (pending is None or pending[:3] != (address, dev, request_id)
+                               or pending[3].done()):
+            log.warning("[Device %s] Report arrived outside its scheduled request", dev)
+            self.rejected += 1
+            self._record(dev)
+            return
+
         next_state = {**self.device_seq, dev: seq}
         try:
             write_json_atomic(STATE_FILE, {"seq": next_state})
@@ -469,6 +508,13 @@ class PQCServer:
         self.verified_links[address] = dev
         self._record(dev, sensor)
         self.accepted += 1
+        if self.scheduled:
+            pending[3].set_result(True)
+        if self.reading_history is not None:
+            try:
+                self.reading_history.record(dev, seq, self.devices[dev]["last_received"], sensor)
+            except SqliteError as error:
+                log.error("[Device %s] Could not archive accepted reading: %s", dev, error)
 
         print("\n" + "=" * 50)
         print("  PQC WEARABLE HEALTH DATA")
@@ -501,7 +547,7 @@ class PQCServer:
                 self.handle_message(address, msg, reasm.last_elapsed)
         return handler
 
-    async def send_chunked(self, client: BleakClient, data: bytes):
+    async def send_chunked(self, client: BleakClient, data: bytes, *, log_transfer=True):
         mtu = getattr(client, "mtu_size", 23) or 23
         payload = max(min(mtu - 3, 244) - CHUNK_HDR, 17)
         total = (len(data) + payload - 1) // payload
@@ -510,7 +556,50 @@ class PQCServer:
         for i in range(total):
             frame = bytes([msg_id, i, total]) + data[i * payload:(i + 1) * payload]
             await client.write_gatt_char(RX_CHAR_UUID, frame, response=True)
-        log.info(f"Sent {len(data)}B to watch in {total} chunks (MTU {mtu})")
+        if log_transfer:
+            log.info(f"Sent {len(data)}B to watch in {total} chunks (MTU {mtu})")
+
+    async def request_report(self, address, device, client):
+        request_id = secrets.randbelow(2**32 - 1) + 1
+        result = asyncio.get_running_loop().create_future()
+        self.pending_report = (address, device, request_id, result)
+        self.poll_status[device] = "Awaiting report"
+        try:
+            async with asyncio.timeout(REPORT_TIMEOUT_SECONDS):
+                await self.send_chunked(client, struct.pack("<4sI", b"RPT1", request_id),
+                                        log_transfer=False)
+                outcome = await result
+                if outcome is True:
+                    self.poll_status[device] = "Report accepted"
+                    return
+                self.poll_status[device] = outcome or "Disconnected during request"
+                log.info("[Device %s] %s", device, self.poll_status[device])
+        except TimeoutError:
+            self.poll_status[device] = "No report received in this turn"
+            log.info("[Device %s] No authenticated report in its turn", device)
+        except Exception as error:
+            self.poll_status[device] = "Could not send report request"
+            log.warning("[Device %s] Report request failed: %s", device, error)
+        finally:
+            self.pending_report = None
+
+    async def report_scheduler(self):
+        loop = asyncio.get_running_loop()
+        next_due = {}
+        while True:
+            # Each eligible enrolled ID gets one turn before any ID gets another.
+            candidates = {}
+            for address, identity in tuple(self.watch_identity.items()):
+                client = self.watches.get(address)
+                if client is not None and client.is_connected and address in self.key_sent:
+                    candidates.setdefault(identity[0], (address, client))
+            for device, (address, client) in candidates.items():
+                if (loop.time() < next_due.get(device, 0) or
+                    self.watches.get(address) is not client or not client.is_connected):
+                    continue
+                next_due[device] = loop.time() + self.report_interval
+                await self.request_report(address, device, client)
+            await asyncio.sleep(0.2)
 
     async def connect_watch(self, device, name: str):
         address = device.address
@@ -529,6 +618,7 @@ class PQCServer:
             if not self.transport_test:
                 log.info(f"Sending server PK (fingerprint 0x{zlib.crc32(self.server_kyber_pk):08x})...")
                 await self.send_chunked(client, self.server_kyber_pk)
+                self.key_sent.add(address)
 
             while client.is_connected:
                 await asyncio.sleep(1.0)
@@ -538,6 +628,11 @@ class PQCServer:
             self.watches.pop(address, None)
             self.reasm.pop(address, None)
             self.watch_identity.pop(address, None)
+            self.identity_errors.pop(address, None)
+            self.key_sent.discard(address)
+            pending = self.pending_report
+            if pending is not None and pending[0] == address and not pending[3].done():
+                pending[3].set_result(False)
             device_id = self.verified_links.pop(address, None)
             if device_id is not None:
                 self.show_device(device_id)
@@ -578,7 +673,52 @@ class PQCServer:
                 t.cancel()
             await asyncio.gather(*tasks.values(), return_exceptions=True)
 
-    async def run(self):
+    async def dashboard_snapshot(self):
+        now = time.monotonic()
+        connected = {address for address, client in self.watches.items() if client.is_connected}
+        announced = {identity[0]: address for address, identity in self.watch_identity.items()
+                     if address in connected}
+        verified = {device: address for address, device in self.verified_links.items()
+                    if address in connected}
+        devices = []
+        for device in sorted(map(int, self.enrolled)):
+            status = self.devices.get(device, {})
+            age = now - status["received_monotonic"] if "received_monotonic" in status else None
+            address = verified.get(device, announced.get(device))
+            devices.append({
+                "id": device, "address": address, "server_key_sent": address in self.key_sent,
+                "authenticated": device in verified,
+                "request_status": self.poll_status.get(device),
+                "fresh_seconds": self.report_interval * 2 if self.scheduled else 15,
+                "sensor": status.get("sensor"), "last_received": status.get("last_received"),
+                "sample_age_seconds": int(age) if age is not None else None,
+                "sequence": self.device_seq.get(device),
+                "accepted": status.get("accepted", 0), "rejected": status.get("rejected", 0),
+            })
+        unidentified = [{"address": address,
+                         "status": self.identity_errors.get(address, "Awaiting identity")}
+                        for address in sorted(connected - set(announced.values())
+                                              - set(verified.values()))]
+        mode = "Transport test" if self.transport_test else "Full crypto"
+        if self.scheduled:
+            mode += " · scheduled reports"
+        return {"mode": mode,
+                "connections": len(connected), "devices": devices, "unidentified": unidentified}
+
+    async def dashboard_history(self, device_id, before):
+        if str(device_id) not in self.enrolled or self.reading_history is None:
+            return {"readings": [], "next_before": None}
+        return self.reading_history.page(device_id, before)
+
+    async def run_links(self):
+        if not self.scheduled:
+            await self.scan_and_connect()
+            return
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(self.report_scheduler())
+            tasks.create_task(self.scan_and_connect())
+
+    async def run(self, dashboard=False):
         print("\n" + "=" * 50)
         print("  PQC WEARABLE HEALTH MONITOR SERVER")
         print(f"  Mode: {'TRANSPORT TEST' if self.transport_test else 'FULL CRYPTO'}")
@@ -590,12 +730,26 @@ class PQCServer:
             print("  REPLAY DEMO: the first accepted packet will be resent once")
         print("=" * 50 + "\n")
         self.generate_server_keys()
-        await self.scan_and_connect()
+        if dashboard:
+            from dashboard import open_history, serve_dashboard
+            with open_history() as history:
+                self.reading_history = history
+                try:
+                    with serve_dashboard(self.dashboard_snapshot, history=self.dashboard_history):
+                        await self.run_links()
+                finally:
+                    self.reading_history = None
+        else:
+            await self.run_links()
 
 
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--transport-test", action="store_true")
+    ap.add_argument("--dashboard", action="store_true", help="serve the local device dashboard")
+    ap.add_argument("--legacy-push", action="store_true", help="receive reports from older firmware")
+    ap.add_argument("--report-interval", type=int, default=REPORT_INTERVAL_SECONDS, metavar="SECONDS",
+                    help="minimum interval between requests to the same device (default: 15)")
     ap.add_argument("--new-keys", action="store_true",
                     help="generate a fresh server keypair (a paired watch must then be re-paired)")
     ap.add_argument("--tamper", choices=["none", "hdr", "ct", "data", "sig"], default="none")
@@ -607,13 +761,16 @@ async def main():
     ap.add_argument("--replay", action="store_true",
                     help="resend the first accepted packet once to show replay rejection")
     args = ap.parse_args()
+    if args.report_interval <= 0:
+        ap.error("--report-interval must be positive")
     try:
         if args.enroll:
             enroll_device(*args.enroll)
             print(f"Enrolled device {args.enroll[0]}")
             return
-        await PQCServer(args).run()
-    except (ValueError, RuntimeError, OSError) as error:
+        args.scheduled_reports = not (args.legacy_push or args.transport_test)
+        await PQCServer(args).run(dashboard=args.dashboard)
+    except (ValueError, RuntimeError, OSError, SqliteError) as error:
         ap.exit(1, f"Server stopped: {error}\n")
 
 

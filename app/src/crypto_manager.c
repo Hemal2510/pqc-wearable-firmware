@@ -424,6 +424,7 @@ uint32_t crypto_manager_device_id(void)
  */
 int crypto_manager_encrypt_sensor_data(
     const sensor_data_t *data,
+    uint32_t request_id,
     crypto_packet_t     *packet)
 {
     int ret;
@@ -499,6 +500,7 @@ int crypto_manager_encrypt_sensor_data(
     plain[4] = (data->raw_ir >> 16)    & 0xFF;
     plain[5] = (data->raw_ir >> 8)     & 0xFF;
     plain[6] = (data->raw_ir)          & 0xFF;
+    put_le32(plain + 7, request_id);
 
     memcpy(aad, packet, 12);   /* device_id | seq | timestamp */
 

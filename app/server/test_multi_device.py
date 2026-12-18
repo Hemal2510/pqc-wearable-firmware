@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.request import urlopen
 
 import server
 
@@ -46,11 +47,11 @@ class CryptoTests(unittest.TestCase):
         key = self.keys[device if key_device is None else key_device][0]
         self.server.handle_message(address, b"DPK\0" + struct.pack("<I", device) + key, 0)
 
-    def report(self, device, sequence, signer=None, bad_tag=False):
+    def report(self, device, sequence, signer=None, bad_tag=False, request_id=0):
         header = struct.pack("<III", device, sequence, 123)
         secret, ciphertext = server.ML_KEM_768.encaps(self.server.server_kyber_pk)
         key, nonce = server.derive_aead(secret, device, sequence)
-        sample = bytes([0, 72, 0, 98, 0, 1, 2]) + bytes(9)
+        sample = bytes([0, 72, 0, 98, 0, 1, 2]) + struct.pack("<I", request_id) + bytes(5)
         encrypted = server.ChaCha20Poly1305(key).encrypt(nonce, sample, header)
         if bad_tag:
             encrypted = encrypted[:-1] + bytes([encrypted[-1] ^ 1])
@@ -132,6 +133,101 @@ class CryptoTests(unittest.TestCase):
         self.server.process_packet("A", self.report(202, 1, signer=101), 0)
         self.assertEqual(self.server.device_seq, {})
         self.assertNotIn("A", self.server.verified_links)
+
+    def test_scheduled_reading_requires_matching_authenticated_reply(self):
+        self.server.scheduled = True
+        self.announce("A", 101)
+        self.announce("B", 202)
+
+        async def check():
+            result = asyncio.get_running_loop().create_future()
+            self.server.pending_report = ("A", 101, 77, result)
+            self.server.process_packet("B", self.report(202, 1, request_id=77), 0)
+            self.server.process_packet("A", self.report(101, 1, request_id=76), 0)
+            self.server.process_packet("A", self.report(101, 1, bad_tag=True, request_id=77), 0)
+            self.assertFalse(result.done())
+            self.assertEqual(self.server.device_seq, {})
+            self.server.process_packet("A", self.report(101, 1, request_id=77), 0)
+            self.assertTrue(result.result())
+            self.assertEqual(self.server.device_seq, {101: 1})
+
+        asyncio.run(check())
+
+    def test_scheduled_status_cannot_replace_an_authenticated_reading(self):
+        self.server.scheduled = True
+        self.announce("A", 101)
+        self.announce("B", 202)
+
+        async def check():
+            result = asyncio.get_running_loop().create_future()
+            self.server.pending_report = ("A", 101, 77, result)
+            self.server.handle_message("B", struct.pack("<4sIB", b"RSTS", 77, 1), 0)
+            self.server.handle_message("A", struct.pack("<4sIB", b"RSTS", 76, 1), 0)
+            self.assertFalse(result.done())
+            self.server.handle_message("A", struct.pack("<4sIB", b"RSTS", 77, 1), 0)
+            self.assertEqual(result.result(), "Watch reports no valid sensor sample")
+            self.assertEqual(self.server.accepted, 0)
+            self.assertEqual(self.server.device_seq, {})
+            self.assertNotIn("A", self.server.verified_links)
+
+        asyncio.run(check())
+
+    def test_dashboard_separates_ble_links_from_authenticated_readings(self):
+        self.server.watches = {address: SimpleNamespace(is_connected=True)
+                               for address in ("A", "B", "C")}
+        self.announce("A", 101)
+        self.announce("B", 202)
+        self.announce("C", 303)
+        self.server.process_packet("A", self.report(101, 1), 0)
+        self.server.process_packet("B", self.report(202, 1, bad_tag=True), 0)
+        snapshot = asyncio.run(self.server.dashboard_snapshot())
+        self.assertEqual(snapshot["connections"], 3)
+        self.assertEqual(snapshot["unidentified"][0]["address"], "C")
+        a, b = snapshot["devices"]
+        self.assertTrue(a["authenticated"])
+        self.assertEqual(a["sensor"]["spo2"], 98)
+        self.assertEqual(a["accepted"], 1)
+        self.assertFalse(b["authenticated"])
+        self.assertIsNone(b["sensor"])
+        self.server.watches["A"].is_connected = False
+        a = asyncio.run(self.server.dashboard_snapshot())["devices"][0]
+        self.assertIsNone(a["address"])
+        self.assertFalse(a["authenticated"])
+        self.assertEqual(a["sensor"]["spo2"], 98)
+
+    def test_dashboard_history_persists_only_accepted_readings(self):
+        from dashboard import open_history
+
+        path = server.STATE_FILE.with_name("readings.sqlite3")
+        self.announce("A", 101)
+        self.announce("B", 202)
+        with open_history(path) as history:
+            self.server.reading_history = history
+            self.server.process_packet("A", self.report(101, 1, bad_tag=True), 0)
+            self.server.process_packet("A", self.report(101, 2), 0)
+            self.server.process_packet("B", self.report(202, 1), 0)
+        restarted = self.new_server()
+        with open_history(path) as history:
+            restarted.reading_history = history
+            a = asyncio.run(restarted.dashboard_history(101, 2**32))
+            b = asyncio.run(restarted.dashboard_history(202, 2**32))
+            self.assertEqual([row["sequence"] for row in a["readings"]], [2])
+            self.assertEqual([row["sequence"] for row in b["readings"]], [1])
+            self.assertEqual(asyncio.run(restarted.dashboard_history(303, 2**32))["readings"], [])
+
+    def test_dashboard_history_pages_without_missing_or_repeating_readings(self):
+        from dashboard import PAGE_SIZE, open_history
+
+        with open_history(":memory:") as history:
+            sample = {"heart_rate": 72, "spo2": 98, "raw_ir": 200}
+            for seq in range(1, PAGE_SIZE + 2):
+                history.record(101, seq, "2026-01-01T12:00:00", sample)
+            newest = history.page(101, 2**32)
+            older = history.page(101, newest["next_before"])
+            rows = newest["readings"] + older["readings"]
+            self.assertEqual([row["sequence"] for row in rows],
+                             list(range(PAGE_SIZE + 1, 0, -1)))
+            self.assertIsNone(older["next_before"])
 
     def test_enrollment_refuses_identifier_collision(self):
         fingerprint = hashlib.sha256(self.keys[303][0]).hexdigest()
@@ -235,6 +331,62 @@ class CryptoTests(unittest.TestCase):
 
 
 class MockedBleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_scheduler_services_ten_links_despite_a_timeout(self):
+        instance = server.PQCServer(options(transport_test=True, scheduled_reports=True))
+        order = []
+        finished = asyncio.Event()
+
+        async def send(client, message, *, log_transfer):
+            magic, token = struct.unpack("<4sI", message)
+            self.assertEqual(magic, b"RPT1")
+            self.assertNotEqual(token, 0)
+            address, device, pending_token, result = instance.pending_report
+            self.assertEqual((address, device, pending_token), (str(client.id), client.id, token))
+            order.append(device)
+            if device != 1:
+                result.set_result(True)
+            if len(order) == 10:
+                finished.set()
+
+        for device in range(1, 11):
+            address = str(device)
+            instance.watches[address] = SimpleNamespace(id=device, is_connected=True)
+            instance.watch_identity[address] = (device, b"key")
+            instance.key_sent.add(address)
+
+        with patch.object(instance, "send_chunked", send), patch.object(
+                server, "REPORT_TIMEOUT_SECONDS", 0.02):
+            task = asyncio.create_task(instance.report_scheduler())
+            try:
+                await asyncio.wait_for(finished.wait(), timeout=2)
+                self.assertEqual(order, list(range(1, 11)))
+                self.assertEqual(instance.poll_status[1], "No report received in this turn")
+                self.assertEqual(instance.poll_status[2], "Report accepted")
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def test_dashboard_http_serves_page_and_status(self):
+        import json
+        from dashboard import serve_dashboard
+
+        async def snapshot():
+            return {"connections": 2}
+
+        async def history(device, before):
+            return {"device": device, "before": before}
+
+        def fetch(port, path):
+            with urlopen(f"http://127.0.0.1:{port}{path}", timeout=3) as response:
+                return response.read()
+
+        with serve_dashboard(snapshot, port=0, history=history) as port:
+            self.assertIn(b"PQC Wearable Monitor", await asyncio.to_thread(fetch, port, "/"))
+            status = await asyncio.to_thread(fetch, port, "/api/status")
+            self.assertEqual(json.loads(status), {"connections": 2})
+            data = await asyncio.to_thread(fetch, port, "/api/history?device=101&before=28")
+            self.assertEqual(json.loads(data), {"device": 101, "before": 28})
+
     async def test_concurrent_provisioning_keeps_fragment_ids_stable(self):
         class MockWriter:
             mtu_size = 247

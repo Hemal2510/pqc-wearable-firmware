@@ -1,6 +1,6 @@
 # Two-wearable prototype
 
-The application and network-core images are built together. Both boards use the same image. The 32-bit device ID on the wire is derived from Nordic hardware identity. A collision requires explicit resolution, since enrollment refuses to bind a second signing key to an occupied ID. The encrypted report format is unchanged. The signing-key announcement now includes the device ID, so use this branch's firmware and server together.
+The application and network-core images are built together. Both boards use the same image. The 32-bit device ID on the wire is derived from Nordic hardware identity. A collision requires explicit resolution, since enrollment refuses to bind a second signing key to an occupied ID. The report size is unchanged. The server sends an `RPT1` request with a 32-bit little-endian token, and the firmware returns that token in bytes 7–10 of the encrypted report payload. Use the new server with the new image on both boards. For a previously flashed push image, `--legacy-push` restores the previous server behavior.
 
 ## Build and test
 
@@ -34,11 +34,40 @@ The wolfSSL checkout used for the local build is revision `dd6da70d395a0cb264463
    py -3.12 app/server/server.py
    ```
 
+   To use the browser dashboard, start the same server with
+   `py -3.12 app/server/server.py --dashboard` and open
+   `http://127.0.0.1:8765` on the laptop. It shows enrolled wearables, connected
+   links awaiting authentication, and the latest authenticated reading for each
+   device. Sending the server's ML-KEM public key is shown separately from
+   authenticating a report on the current link. The latest request status is
+   separate from the last accepted measurement.
+
+   The server requests one report at a time, taking one turn per eligible
+   wearable before repeating. The default minimum interval is 15 seconds per
+   wearable and can be changed with `--report-interval SECONDS`. One request
+   can wait up to seven seconds. The firmware allows 2.5 seconds for a valid
+   sample, then reserves additional time for report preparation and BLE.
+   A watch can report an unsuccessful request separately. These status
+   responses are diagnostics and do not count as authenticated readings.
+   Without a response, the server moves on and gives the board another turn
+   when due. The sensor continues sampling
+   locally. LED4 indicates local measurement status, and an increasing
+   dashboard count confirms delivery. Actual cadence can be longer than the
+   requested interval as more devices join.
+
+   Choose a wearable under **Authenticated reading history**. **Latest** reloads
+   the newest entries and **Older readings** pages through prior entries. The
+   dashboard archives reports accepted while `--dashboard` is running in
+   `app/server/reading_history.sqlite3`. The database persists across restarts
+   and contains sensor data. Reports from earlier runs without the archive
+   cannot be backfilled by replaying packets. The dashboard only listens on
+   loopback. Use the regular server command for controlled energy measurements.
+
    Confirm the banner says `FULL CRYPTO` and all three crypto libraries are available. Use the same server keypair throughout. If a board already trusts a different server, hold its Button 1 during reset to clear its server-key pin, then reconnect in a controlled environment. This operation preserves the board signing identity and sequence counter.
 
 ## Physical acceptance checklist
 
-1. Power and connect both boards. With valid readings at both sensors, confirm that two enrolled device IDs independently become online and show heart rate, SpO2, last receive time and advancing accepted counts. If connections succeed and reports do not appear, check each sensor's validity, the server key pin, and negotiated ATT MTU. The existing 8-bit fragment count requires ATT MTU at least 24 for a 4,480-byte report.
+1. Power and connect both boards. Keep valid readings at both sensors through several turns. Confirm that both enrolled IDs show advancing accepted counts and fresh timestamps in the same dashboard run. Remove the finger from A while leaving B active. A's request should time out while B continues reporting. Restore the finger and verify A resumes on a later turn. If connections succeed and reports do not appear, check each sensor's validity, the server key pin, and negotiated ATT MTU. The existing 8-bit fragment count requires ATT MTU at least 24 for a 4,480-byte report.
 2. Power off A while B reports. Confirm A goes offline and B's accepted count continues increasing. Power on A and confirm the original UART fingerprint, a fresh connection and a sequence higher than A's last accepted value.
 3. Stop and restart the server in the same worktree. Confirm both boards reconnect with the same enrollment and server key files and each resumes above its last accepted sequence.
 4. For a deliberate rejection demo, stop the normal server and run `py -3.12 app/server/server.py --replay`, then repeat separately with `--tamper sig`. Expect the duplicate or modified report to be rejected. Return to the normal command before collecting baseline readings.

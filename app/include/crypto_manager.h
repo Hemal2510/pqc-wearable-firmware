@@ -94,6 +94,7 @@ void crypto_manager_get_device_public_key(uint8_t *pk_out, size_t *len_out);
 /* ─── Encryption / Signing ───────────────── */
 int crypto_manager_encrypt_sensor_data(
     const sensor_data_t *data,
+    uint32_t request_id,
     crypto_packet_t *packet
 );
 

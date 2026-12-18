@@ -373,6 +373,7 @@ int ble_manager_send_data(const uint8_t *data,
     }
 
     tx_msg_id++;
+    int64_t deadline = k_uptime_get() + 3000;
 
     for (uint16_t i = 0; i < total; i++)
     {
@@ -384,8 +385,11 @@ int ble_manager_send_data(const uint8_t *data,
         chunk_buf[2] = (uint8_t)total;
         memcpy(&chunk_buf[CHUNK_HDR], &data[off], n);
 
-        int tries = 0;
         do {
+            if (k_uptime_get() >= deadline) {
+                ret = -ETIMEDOUT;
+                break;
+            }
             ret = bt_gatt_notify(conn,
                                  &pqc_service.attrs[TX_VALUE_ATTR_IDX],
                                  chunk_buf,
@@ -393,7 +397,7 @@ int ble_manager_send_data(const uint8_t *data,
             if (ret == -ENOMEM) {
                 k_sleep(K_MSEC(5));   /* TX buffers full, wait for the radio */
             }
-        } while (ret == -ENOMEM && ++tries < 400);
+        } while (ret == -ENOMEM);
 
         if (ret < 0) {
             LOG_ERR("BLE notify chunk %u/%u failed (%d)", i, total, ret);

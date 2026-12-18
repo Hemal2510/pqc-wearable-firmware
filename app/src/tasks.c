@@ -46,8 +46,38 @@ BUILD_ASSERT(sizeof(crypto_packet_t) == 1171 + WC_MLDSA_65_SIG_SIZE,
 #define TIME_SYNC_PRIORITY 6
 
 /* ─── Message Queues ─────────────────────── */
-K_MSGQ_DEFINE(sensor_queue, sizeof(sensor_data_t), 4, 4);
-K_MSGQ_DEFINE(crypto_queue, sizeof(crypto_packet_t), 2, 4);
+struct report_request {
+    uint32_t request_id;
+    uint32_t generation;
+    int64_t expires_ms;
+};
+enum report_status_code {
+    REPORT_NO_VALID_SAMPLE = 1,
+    REPORT_KEY_UNAVAILABLE,
+    REPORT_BUSY,
+    REPORT_PREPARATION_FAILED,
+    REPORT_TRANSMISSION_FAILED,
+};
+struct report_status {
+    uint32_t request_id;
+    uint32_t generation;
+    uint8_t code;
+};
+struct sensor_report {
+    sensor_data_t data;
+    struct report_request request;
+};
+struct encrypted_report {
+    crypto_packet_t packet;
+    uint32_t request_id;
+    uint32_t generation;
+    int64_t expires_ms;
+};
+K_MSGQ_DEFINE(report_requests, sizeof(struct report_request), 1, 4);
+K_MSGQ_DEFINE(report_status_queue, sizeof(struct report_status), 1, 4);
+K_MSGQ_DEFINE(sensor_queue, sizeof(struct sensor_report), 1, 4);
+K_MSGQ_DEFINE(crypto_queue, sizeof(struct encrypted_report), 1, 4);
+static atomic_t server_key_generation;
 
 /* ─── Thread Stacks ──────────────────────── */
 K_THREAD_STACK_DEFINE(sensor_stack, SENSOR_STACK_SIZE);
@@ -65,9 +95,37 @@ static struct k_thread time_sync_thread;
  * ble_task applies it (that may write flash, so it must not run in BT context). */
 static uint8_t  rx_pk[WC_ML_KEM_768_PUBLIC_KEY_SIZE];
 static atomic_t rx_pk_pending = ATOMIC_INIT(0);
+static uint32_t rx_pk_generation;
+
+static void queue_report_status(uint32_t request_id, uint32_t generation, uint8_t code)
+{
+    struct report_status status = {0};
+    status.request_id = request_id;
+    status.generation = generation;
+    status.code = code;
+    (void)k_msgq_put(&report_status_queue, &status, K_NO_WAIT);
+    LOG_INF("Report request %u ended with status %u", request_id, code);
+}
 
 static void on_ble_rx(const uint8_t *data, uint16_t len)
 {
+    uint32_t generation = ble_manager_connection_generation();
+    if (len == 8 && memcmp(data, "RPT1", 4) == 0)
+    {
+        struct report_request request = {
+            .request_id = sys_get_le32(data + 4),
+            .generation = generation,
+            .expires_ms = k_uptime_get() + 2500,
+        };
+        if (request.request_id != 0)
+        {
+            if (k_msgq_put(&report_requests, &request, K_NO_WAIT) != 0)
+                queue_report_status(request.request_id, generation, REPORT_BUSY);
+            else
+                LOG_INF("Report request %u received", request.request_id);
+        }
+        return;
+    }
     if (len != sizeof(rx_pk))
     {
         LOG_WRN("BLE RX message of %u bytes ignored (expected %u)",
@@ -81,7 +139,38 @@ static void on_ble_rx(const uint8_t *data, uint16_t len)
     }
 
     memcpy(rx_pk, data, len);
+    rx_pk_generation = generation;
     atomic_set(&rx_pk_pending, 1);
+}
+
+static void queue_requested_reading(const sensor_data_t *data)
+{
+    struct sensor_report report;
+    if (k_msgq_peek(&report_requests, &report.request) != 0)
+        return;
+    uint32_t generation = ble_manager_connection_generation();
+    if (report.request.generation != generation)
+    {
+        (void)k_msgq_get(&report_requests, &report.request, K_NO_WAIT);
+        return;
+    }
+    bool key_ready = (uint32_t)atomic_get(&server_key_generation) == generation;
+    if (k_uptime_get() >= report.request.expires_ms)
+    {
+        if (k_msgq_get(&report_requests, &report.request, K_NO_WAIT) == 0)
+            queue_report_status(report.request.request_id, generation,
+                                key_ready ? REPORT_NO_VALID_SAMPLE : REPORT_KEY_UNAVAILABLE);
+        return;
+    }
+    if (!data->valid || !key_ready)
+        return;
+    if (k_msgq_get(&report_requests, &report.request, K_NO_WAIT) != 0)
+        return;
+    report.data = *data;
+    /* Preserve a separate budget for signing and entering the BLE transmit queue. */
+    report.request.expires_ms += 1000;
+    if (k_msgq_put(&sensor_queue, &report, K_NO_WAIT) < 0)
+        queue_report_status(report.request.request_id, generation, REPORT_BUSY);
 }
 
 /* ─── Re-pair button ───────────────────────
@@ -94,7 +183,7 @@ static const struct gpio_dt_spec btn1 = GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
  * LED3 : solid        = laptop connected and subscribed
  * LED4 : off          = no finger on the sensor
  *        slow blink   = finger on, measuring (warming up / weak signal)
- *        fast blink   = valid readings are being encrypted and sent
+ *        fast blink   = valid sensor data is available locally
  */
 #if DT_NODE_HAS_STATUS(DT_ALIAS(led2), okay) && DT_NODE_HAS_STATUS(DT_ALIAS(led3), okay)
 #define STATUS_LEDS 1
@@ -182,7 +271,6 @@ static void sensor_task(void *arg1, void *arg2, void *arg3)
     ARG_UNUSED(arg3);
 
     /* INT pin not wired: the sensor is polled */
-    int64_t last_push = 0;
 
     LOG_INF("Sensor task started");
     /* (INT interrupt not used) */
@@ -203,25 +291,7 @@ static void sensor_task(void *arg1, void *arg2, void *arg3)
                                   : (dbg.finger ? STATE_MEASURING : STATE_NO_FINGER));
         }
 
-        if (!data.valid)
-        {
-            /* no valid reading yet: stay quiet */
-            continue;
-        }
-
-        /* Signing + BLE take about 1 s per packet: one packet every 2 s is plenty */
-        if (k_uptime_get() - last_push < 2000)
-        {
-            continue;
-        }
-        last_push = k_uptime_get();
-
-        LOG_INF("Sensor: HR=%d SpO2=%d", data.heart_rate, data.spo2);
-
-        if (k_msgq_put(&sensor_queue, &data, K_NO_WAIT) < 0)
-        {
-            LOG_WRN("Sensor queue full, dropping sample");
-        }
+        queue_requested_reading(&data);
     }
 }
 #endif /* !HW_TEST_MODE */
@@ -248,12 +318,12 @@ static void fake_sensor_task(void *arg1, void *arg2, void *arg3)
         data.spo2       = 96 + (n % 4);
         data.raw_ir     = 50000 + n;
 
-        k_msgq_put(&sensor_queue, &data, K_NO_WAIT);
+        queue_requested_reading(&data);
         LOG_INF("[TEST] fake sample pushed (HR=%u SpO2=%u)",
                 (unsigned)data.heart_rate, (unsigned)data.spo2);
 
         n++;
-        k_sleep(K_SECONDS(5));
+        k_sleep(K_MSEC(100));
     }
 }
 #endif /* HW_TEST_MODE */
@@ -269,43 +339,53 @@ static void crypto_task(void *arg1, void *arg2, void *arg3)
     ARG_UNUSED(arg2);
     ARG_UNUSED(arg3);
 
-    sensor_data_t   data;
-    crypto_packet_t packet;
+    struct sensor_report report;
+    struct encrypted_report outgoing;
 
     LOG_INF("Crypto task started");
 
     while (1)
     {
-        k_msgq_get(&sensor_queue, &data, K_FOREVER);
+        k_msgq_get(&sensor_queue, &report, K_FOREVER);
 
-        if (!ble_manager_is_ready() || !crypto_manager_has_server_pk())
+        if (!ble_manager_is_ready() ||
+            report.request.generation != ble_manager_connection_generation() ||
+            k_uptime_get() >= report.request.expires_ms)
         {
             LOG_INF("No subscribed laptop or not paired: sample skipped");
+            queue_report_status(report.request.request_id, report.request.generation,
+                                REPORT_PREPARATION_FAILED);
             continue;
         }
 
         LOG_INF("Encrypting sensor data...");
 
-        int ret = crypto_manager_encrypt_sensor_data(&data, &packet);
+        outgoing.generation = report.request.generation;
+        outgoing.request_id = report.request.request_id;
+        outgoing.expires_ms = report.request.expires_ms;
+        int ret = crypto_manager_encrypt_sensor_data(&report.data, report.request.request_id,
+                                                     &outgoing.packet);
         if (ret < 0)
         {
             LOG_ERR("Encryption failed: %d", ret);
+            queue_report_status(outgoing.request_id, outgoing.generation,
+                                REPORT_PREPARATION_FAILED);
             continue;
         }
 
-        ret = crypto_manager_sign_packet(&packet);
+        ret = crypto_manager_sign_packet(&outgoing.packet);
         if (ret < 0)
         {
             LOG_ERR("Signing failed: %d", ret);
+            queue_report_status(outgoing.request_id, outgoing.generation,
+                                REPORT_PREPARATION_FAILED);
             continue;
         }
 
-        LOG_INF("Packet encrypted and signed (seq=%u)", packet.seq_number);
+        LOG_INF("Packet encrypted and signed (seq=%u)", outgoing.packet.seq_number);
 
-        if (k_msgq_put(&crypto_queue, &packet, K_NO_WAIT) < 0)
-        {
-            LOG_WRN("Crypto queue full, dropping packet");
-        }
+        if (k_msgq_put(&crypto_queue, &outgoing, K_NO_WAIT) < 0)
+            queue_report_status(outgoing.request_id, outgoing.generation, REPORT_BUSY);
     }
 }
 
@@ -321,7 +401,8 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
     ARG_UNUSED(arg2);
     ARG_UNUSED(arg3);
 
-    static crypto_packet_t packet;   /* static: keep 4.5 KB off the stack */
+    static struct encrypted_report outgoing; /* keep 4.5 KB off the stack */
+    crypto_packet_t *packet = &outgoing.packet;
     static uint8_t dpk_msg[8 + WC_MLDSA_65_PUB_KEY_SIZE];
     bool dpk_sent = false;
     uint32_t announced_generation = 0;
@@ -331,13 +412,17 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
     while (1)
     {
         /* Wake every 200 ms so a newly received server key gets applied promptly */
-        int got = k_msgq_get(&crypto_queue, &packet, K_MSEC(200));
+        int got = k_msgq_get(&crypto_queue, &outgoing, K_MSEC(200));
 
         if (atomic_get(&rx_pk_pending))
         {
-            int r = crypto_manager_set_server_pk(rx_pk, sizeof(rx_pk));
+            uint32_t key_generation = rx_pk_generation;
+            int r = -ENOTCONN;
+            if (ble_manager_is_ready() && key_generation == ble_manager_connection_generation())
+                r = crypto_manager_set_server_pk(rx_pk, sizeof(rx_pk));
             if (r == 0)
             {
+                atomic_set(&server_key_generation, key_generation);
                 LOG_INF("Laptop public key accepted");
             }
             else
@@ -371,6 +456,17 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
             }
         }
 
+        struct report_status status;
+        if (k_msgq_get(&report_status_queue, &status, K_NO_WAIT) == 0 &&
+            dpk_sent && status.generation == announced_generation &&
+            status.generation == ble_manager_connection_generation())
+        {
+            uint8_t message[9] = {'R', 'S', 'T', 'S'};
+            sys_put_le32(status.request_id, message + 4);
+            message[8] = status.code;
+            (void)ble_manager_send_data(message, sizeof(message));
+        }
+
         if (got != 0)
         {
             continue;
@@ -378,28 +474,34 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
 
 #if BLE_SEND_ENABLED
         if (!ble_manager_is_ready() || !dpk_sent ||
-            announced_generation != ble_manager_connection_generation())
+            announced_generation != ble_manager_connection_generation() ||
+            outgoing.generation != announced_generation ||
+            k_uptime_get() >= outgoing.expires_ms)
         {
-            LOG_WRN("BLE identity not announced, packet dropped (seq=%u)",
-                    packet.seq_number);
+            LOG_WRN("BLE link changed or report request expired (seq=%u)",
+                    packet->seq_number);
+            queue_report_status(outgoing.request_id, outgoing.generation,
+                                REPORT_PREPARATION_FAILED);
             continue;
         }
 
-        int ret = ble_manager_send_data((const uint8_t *)&packet,
-                                        sizeof(packet));
+        int ret = ble_manager_send_data((const uint8_t *)packet,
+                                        sizeof(*packet));
         if (ret < 0)
         {
             LOG_ERR("BLE send failed (%d)", ret);
+            queue_report_status(outgoing.request_id, outgoing.generation,
+                                REPORT_TRANSMISSION_FAILED);
         }
         else
         {
             LOG_INF("Packet sent (seq=%u, %u bytes)",
-                    packet.seq_number, (unsigned)sizeof(packet));
+                    packet->seq_number, (unsigned)sizeof(*packet));
             gpio_led_toggle();
         }
 #else
         LOG_INF("[TEST] packet ready (seq=%u), BLE skipped",
-                packet.seq_number);
+                packet->seq_number);
         gpio_led_toggle();
 #endif
     }
