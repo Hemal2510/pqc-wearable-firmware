@@ -1,4 +1,5 @@
 #include "ble_manager.h"
+#include "measurement_gpio.h"
 
 #include <string.h>
 #include <errno.h>
@@ -211,9 +212,14 @@ static struct bt_gatt_cb gatt_callbacks = {
 /* ─── Advertising helper ─────────────────── */
 static int start_advertising(void)
 {
-    return bt_le_adv_start(BT_LE_ADV_CONN,
-                           ad, ARRAY_SIZE(ad),
-                           sd, ARRAY_SIZE(sd));
+    measurement_gpio_set(MEASUREMENT_ADVERTISING, true);
+    int err = bt_le_adv_start(BT_LE_ADV_CONN,
+                              ad, ARRAY_SIZE(ad),
+                              sd, ARRAY_SIZE(sd));
+    if (err && err != -EALREADY) {
+        measurement_gpio_set(MEASUREMENT_ADVERTISING, false);
+    }
+    return err;
 }
 
 /* ─── Connection Callbacks ───────────────── */
@@ -225,6 +231,8 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
         return;
     }
 
+    measurement_gpio_set(MEASUREMENT_ADVERTISING, false);
+    measurement_gpio_set(MEASUREMENT_CONNECTED, true);
     current_conn = bt_conn_ref(conn);
     rx_reset();
     LOG_INF("BLE Connected");
@@ -235,6 +243,7 @@ static void on_disconnected(struct bt_conn *conn,
 {
     ARG_UNUSED(conn);
 
+    measurement_gpio_set(MEASUREMENT_CONNECTED, false);
     LOG_INF("BLE Disconnected (reason %d)", reason);
 
     if (current_conn)

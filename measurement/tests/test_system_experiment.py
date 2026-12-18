@@ -1,0 +1,23 @@
+import io
+import unittest
+
+from system_experiment import summarize_server_events
+
+
+class ServerEventTests(unittest.TestCase):
+    def test_server_summary(self):
+        events = io.StringIO(
+            '{"status":"accepted","signature_verified":true,"received_monotonic_ns":'
+            '1000000000,"decision_monotonic_ns":1100000000,"packet_bytes":200,"reassembly_s":0.5}\n'
+            '{"status":"sequence_rejected","received_monotonic_ns":1200000000,'
+            '"decision_monotonic_ns":1201000000,"packet_bytes":200,"reassembly_s":0.6}\n'
+        )
+        result = summarize_server_events(events)
+        self.assertEqual(result["accepted_bytes"], 200)
+        self.assertEqual(result["acceptance_fraction"], 0.5)
+        self.assertEqual(result["accepted_server_validation_s"]["mean"], 0.1)
+        self.assertEqual(result["accepted_reassembly_s"]["mean"], 0.5)
+
+    def test_invalid_event(self):
+        with self.assertRaisesRegex(ValueError, "line 1"):
+            summarize_server_events(['{"status":"unknown"}'])

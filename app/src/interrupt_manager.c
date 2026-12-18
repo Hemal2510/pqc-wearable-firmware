@@ -24,6 +24,7 @@ static void max30102_int_callback(
 }
 
 /* ─── FPGA DONE Callback ─────────────────── */
+#ifdef CONFIG_WEARABLE_FPGA_BRINGUP
 static void fpga_done_callback(
     const struct device *dev,
     struct gpio_callback *cb,
@@ -32,6 +33,7 @@ static void fpga_done_callback(
     LOG_INF("FPGA NTT computation done");
     k_sem_give(&fpga_done_sem);
 }
+#endif
 
 /* ─── Init ───────────────────────────────── */
 int interrupt_manager_init(void)
@@ -47,12 +49,14 @@ int interrupt_manager_init(void)
     LOG_INF("MAX30102 interrupt configured");
 
     /* ── FPGA DONE ── */
+#ifdef CONFIG_WEARABLE_FPGA_BRINGUP
     gpio_manager_register_fpga_callback(
         fpga_done_callback);
 
     gpio_manager_enable_fpga_int();
 
     LOG_INF("FPGA DONE interrupt configured");
+#endif
 
     return 0;
 }

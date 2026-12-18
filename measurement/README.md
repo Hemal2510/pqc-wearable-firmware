@@ -47,13 +47,21 @@ avoid adding an erase or recover option to the flash command.
 | D1 | Arduino A1, P0.05 | Before sensor read | Sensor read returns |
 | D2 | Arduino A2, P0.06 | Before report encryption | Signing returns or encryption fails |
 | D3 | Arduino A3, P0.07 | Before fragmented report submission | Submission returns, including error returns |
+| D4 | Arduino D2, P1.04 | Host requests advertising (including restart) | Connection succeeds or advertising start fails |
+| D5 | Arduino D3, P1.05 | Successful connection callback | Disconnection callback |
+
+The interval from D5 falling to its next rising edge measures reconnection
+from the firmware callback perspective. D4 represents the advertising
+phase, with radio events occurring inside the gate. D5 includes all
+connected activity. To measure connected idle, select a quiet time range
+with no sensor report traffic and document the selection.
 
 The pin selection was checked against the NCS 2.9.3 board DTS and application
 GPIO declarations. Reserve A0–A3 on the physical setup and verify the generated
 devicetree and installed shields before connection. D0 excludes reset and
 Zephyr initialization before main. D3 includes queuing and backpressure.
 The marker edges alone carry no result status. Run the existing server with --measurement-events <path> to preserve packet reassembly and decision timestamps, signature status and sequence numbers in JSONL. The server requires FIPS 204 verification in this mode. Archive the JSONL alongside the trace. MCU uptime and server monotonic timestamps have separate origins. The measurement configuration
-disables Zephyr logging, printk and UART console.
+disables Zephyr logging, printk, the UART console, and the legacy FPGA SPI interface.
 
 For power wiring, use the revision-specific Nordic current-measurement guide.
 P22 is the VDD measurement break and P23 is VDDH. Check SB40/SB41 and the power
@@ -67,7 +75,7 @@ baseline before MCU power is applied.
 - [Nordic nRF5340 DK current measurement](https://docs.nordicsemi.com/r/bundle/ug_nrf5340_dk/page/ug/dk/hw_measure_current.html)
 - [Nordic Power Profiler Kit II](https://www.nordicsemi.com/Products/Development-hardware/Power-Profiler-Kit-2/)
 
-## Windows Python analysis
+## Windows Python capture and analysis
 
 ```powershell
 cd measurement
@@ -76,6 +84,30 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 .\.venv\Scripts\python.exe measure.py check
 ```
+
+Use `measure.py check --ppk2` to enumerate matching USB ports without opening
+a connection. For an authorized source-meter run, first verify the wiring,
+measured rail, board revision, and absence of any other source on that rail.
+Select the instrument's control port and pass the voltage appropriate to the
+whole circuit. The following illustrates the CLI for a future approved run:
+
+```powershell
+.\.venv\Scripts\python.exe measure.py capture --port COM7 --millivolts 3000 --duration 20 --pre-roll 2 --firmware-commit (git rev-parse HEAD) --hardware "nRF5340 DK + PPK2" --conditions "record rail, revision, and sensor supply" --confirm-wiring
+```
+
+The capture writes original instrument bytes, calibration metadata, a
+normalized CSV, and capture diagnostics. The source is enabled only after
+baseline bytes have been recorded. The enable timestamp is on the host
+clock. The sample count before the enable command is only an estimate of its
+position in the waveform because USB buffers can delay delivery. Sample-index
+timestamps and the observed sample count cannot prove every frame arrived.
+Compare captures against a known load and the official Nordic application
+before collecting research data. A failed or interrupted acquisition can
+leave a partial recording. Treat an output-disable error as requiring a
+physical check of the source.
+
+- [IRNAS ppk2-api 0.9.2 source](https://github.com/IRNAS/ppk2-api-python/tree/v0.9.2)
+- [Nordic PPK2 Windows USB identification](https://devzone.nordicsemi.com/f/nordic-q-a/114776/how-to-determine-the-ppk2-serial-number/502765)
 
 The default CSV schema is time_s,current_ua,digital, with a packed digital
 byte expressed in decimal or 0x-prefixed hexadecimal. Supply the actual
@@ -91,7 +123,10 @@ after substituting values for the measured rail and capture settings:
 Omit the bit to integrate the entire capture. Each run writes raw.csv,
 metadata.json and analysis.json to a unique UTC results directory, plus PNG
 and SVG plots for valid windows. Clipped gates and in-window sample gaps
-produce failed windows and a nonzero exit status. Set --expected-windows to detect missing complete windows, and --server-events to archive the server JSONL with the capture. Integration holds each measured current until the next sample timestamp. Energy is charge times the recorded rail voltage, so record actual rail voltage and use a stable supply. A source with synthesized
+produce failed windows and a nonzero exit status. Set --expected-windows to detect missing complete windows, and --server-events to archive and summarize the server JSONL with the capture.
+The acceptance fraction describes reassembled packets that reached the server.
+It excludes packets lost before reassembly. Server validation timing stays
+on the host's monotonic clock. Integration holds each measured current until the next sample timestamp. Energy is charge times the recorded rail voltage, so record actual rail voltage and use a stable supply. A source with synthesized
 timestamps can conceal transport loss. Preserve the original raw files and
 a checksum manifest in research storage outside Git.
 
@@ -107,7 +142,8 @@ a checksum manifest in research storage outside Git.
 5. Confirm capture completeness and document setup and flashing commands
    alongside the archived raw traces.
 
-Automated PPK2 control, isolated crypto benchmarks, full lifecycle sequences
-and BLE/server correlation are still pending. The synthetic tests exercise
-offline analysis only.
+Isolated crypto benchmarks, full lifecycle sequences, and synchronized
+device-to-server correlation are still pending. Synthetic samples and mock
+instrument tests verify software behavior. Source-meter operation and marker
+levels still require physical acceptance.
 

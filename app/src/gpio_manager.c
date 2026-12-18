@@ -64,6 +64,7 @@ void gpio_manager_init(void)
     }
 
     /* ── FPGA DONE pin setup ── */
+#ifdef CONFIG_WEARABLE_FPGA_BRINGUP
     ret = gpio_pin_configure(gpio0_port,
                              FPGA_DONE_PIN,
                              FPGA_DONE_FLAGS);
@@ -73,6 +74,7 @@ void gpio_manager_init(void)
         return;
     }
 
+#endif
     LOG_INF("GPIO Manager Initialized");
 }
 

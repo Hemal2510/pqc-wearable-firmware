@@ -132,11 +132,13 @@ int main(void)
         LOG_ERR("I2C init failed (%d)", ret);
     }
 
+#ifdef CONFIG_WEARABLE_FPGA_BRINGUP
     ret = spi_manager_init();
     if (ret < 0)
     {
         LOG_ERR("SPI init failed (%d)", ret);
     }
+#endif
 
     /* -- Storage Layer -- */
     ret = nvs_manager_init();
@@ -153,12 +155,14 @@ int main(void)
         LOG_WRN("Sensor init failed (%d) - continuing", ret);
     }
 
+#ifdef CONFIG_WEARABLE_FPGA_BRINGUP
     /* -- FPGA Accelerator -- */
     ret = ntt_accelerator_init();
     if (ret < 0)
     {
         LOG_WRN("NTT accelerator init failed (%d) - continuing", ret);
     }
+#endif
 
     /* -- Crypto Layer -- */
     ret = crypto_manager_init();

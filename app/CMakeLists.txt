@@ -33,7 +33,6 @@ target_sources(app PRIVATE
      
     src/gpio_manager.c
     src/uart_manager.c
-    src/spi_manager.c
     src/i2c_manager.c
     src/interrupt_manager.c
     src/timer_manager.c
@@ -46,9 +45,6 @@ target_sources(app PRIVATE
     src/nvs_manager.c
 
     src/tasks.c
-
-    src/fpga_bridge.c
-    src/ntt_accelerator.c
 
     src/ble_manager.c
 
@@ -74,5 +70,10 @@ target_sources(app PRIVATE
     ${WOLFSSL_DIR}/wolfcrypt/src/poly1305.c
     ${WOLFSSL_DIR}/wolfcrypt/src/chacha20_poly1305.c
     ${WOLFSSL_DIR}/wolfcrypt/src/hmac.c
+)
+target_sources_ifdef(CONFIG_WEARABLE_FPGA_BRINGUP app PRIVATE
+    src/spi_manager.c
+    src/fpga_bridge.c
+    src/ntt_accelerator.c
 )
 target_sources_ifdef(CONFIG_WEARABLE_MEASUREMENT app PRIVATE src/measurement_gpio.c)
