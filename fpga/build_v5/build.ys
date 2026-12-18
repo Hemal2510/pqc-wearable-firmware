@@ -1,0 +1,2 @@
+read_verilog -I fpga/rtl fpga/rtl/control/address_generator.v fpga/rtl/control/controller.v fpga/rtl/core/base_case_multiply.v fpga/rtl/core/ntt_core.v fpga/rtl/interface/spi_slave.v fpga/rtl/math/barrett_reduce.v fpga/rtl/math/butterfly.v fpga/rtl/math/gamma_rom.v fpga/rtl/math/mod_add.v fpga/rtl/math/mod_mult.v fpga/rtl/math/mod_sub.v fpga/rtl/memory/coeff_ram.v fpga/rtl/memory/twiddle_rom.v fpga/rtl/top/ntt_top.v
+synth_ecp5 -top ntt_top -json fpga/build_v5/ntt_top.json
