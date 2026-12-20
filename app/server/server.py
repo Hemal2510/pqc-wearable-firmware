@@ -259,6 +259,7 @@ class PQCServer:
         elif msg[:4] == b"DPK\x00":
             if len(msg) == 4 + MLDSA65_PK_SIZE:
                 self.watch_pk[address] = bytes(msg[4:])
+                self.record_link_event(address, "watch_key_received")
                 log.info(f"[{address}] Watch ML-DSA public key received "
                          f"({MLDSA65_PK_SIZE}B, sha256={hashlib.sha256(msg[4:]).hexdigest()[:16]})")
             else:
@@ -416,6 +417,14 @@ class PQCServer:
         if packet is not None:
             event.update(device_id=packet["device_id"], sequence=packet["seq_number"],
                          device_uptime_ms=packet["timestamp"])
+        self.write_measurement_event(event)
+
+    def record_link_event(self, address, stage):
+        if self.measurement_events:
+            self.write_measurement_event({"kind": "link", "stage": stage, "address": address,
+                                          "monotonic_ns": time.monotonic_ns()})
+
+    def write_measurement_event(self, event):
         try:
             with open(self.measurement_events, "a", encoding="utf-8") as stream:
                 stream.write(json.dumps(event) + "\n")
@@ -444,26 +453,32 @@ class PQCServer:
     async def connect_watch(self, address: str, name: str):
         log.info(f"Connecting to {name} [{address}]...")
         client = BleakClient(address)
+        self.record_link_event(address, "connecting")
         try:
             await client.connect()
+            self.record_link_event(address, "connected")
             log.info(f"Connected to {name} [{address}]")
             self.watches[address] = client
             self.reasm[address] = Reassembler()
             self.watch_pk.pop(address, None)      # the watch resends its key on every connection
 
             await client.start_notify(TX_CHAR_UUID, self.notification_handler(address))
+            self.record_link_event(address, "subscribed")
             log.info(f"Subscribed to {name} notifications")
 
             log.info(f"Sending server PK (fingerprint 0x{zlib.crc32(self.server_kyber_pk):08x})...")
             await self.send_chunked(client, self.server_kyber_pk)
+            self.record_link_event(address, "server_key_sent")
 
             while client.is_connected:
                 await asyncio.sleep(1.0)
         except Exception as e:
+            self.record_link_event(address, "connection_error")
             log.error(f"Connection to {name} failed: {e}")
         finally:
             self.watches.pop(address, None)
             self.reasm.pop(address, None)
+            self.record_link_event(address, "disconnected")
             log.info(f"Disconnected from {name} [{address}]")
 
     async def scan_and_connect(self):

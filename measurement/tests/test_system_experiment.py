@@ -1,4 +1,5 @@
 import io
+import json
 import unittest
 
 from system_experiment import summarize_server_events
@@ -17,6 +18,14 @@ class ServerEventTests(unittest.TestCase):
         self.assertEqual(result["acceptance_fraction"], 0.5)
         self.assertEqual(result["accepted_server_validation_s"]["mean"], 0.1)
         self.assertEqual(result["accepted_reassembly_s"]["mean"], 0.5)
+
+    def test_link_events_do_not_count_as_reports(self):
+        events = [json.dumps({"kind": "link", "stage": "connected",
+                              "address": "watch", "monotonic_ns": 20})]
+        summary = summarize_server_events(events)
+        self.assertEqual(summary["link_events"], {"connected": 1})
+        self.assertEqual(summary["completed_reassemblies"], 0)
+        self.assertIsNone(summary["acceptance_fraction"])
 
     def test_invalid_event(self):
         with self.assertRaisesRegex(ValueError, "line 1"):

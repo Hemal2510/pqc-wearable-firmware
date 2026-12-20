@@ -1,10 +1,13 @@
-"""Offline PPK2 analysis without any instrument power control."""
+"""Capture PPK2 traces and analyze current, GPIO gates, and server outcomes."""
 import argparse
 import json
 import math
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
+
+PROFILES = ("baseline", "benchmark", "routine", "idle", "sensor-only",
+            "ble-only", "periodic", "operation")
 
 from data_recorder import read_samples
 from energy_calculator import integrate
@@ -46,6 +49,13 @@ def main():
     report.add_argument("--expected-windows", type=int)
     report.add_argument("--server-events", type=Path)
     report.add_argument("--no-plots", action="store_true")
+    for command in (live, report):
+        command.add_argument("--profile", choices=PROFILES)
+        command.add_argument("--board-mode", choices=("default", "nrf-only"))
+        command.add_argument("--firmware-config", type=Path, nargs="+",
+                             help="archive app and network-core generated configs")
+    report.add_argument("--start-s", type=float, help="first timestamp to include")
+    report.add_argument("--end-s", type=float, help="last timestamp to include")
     args = cli.parse_args()
     if args.command == "check":
         if args.ppk2:
@@ -56,6 +66,10 @@ def main():
                 cli.error(str(exc))
         print("Offline CSV analysis available. No PPK2 commands sent.")
         return 0
+
+    for config in args.firmware_config or []:
+        if not config.is_file():
+            cli.error(f"configuration file does not exist: {config}")
 
     if args.command == "capture":
         if not args.confirm_wiring:
@@ -84,6 +98,12 @@ def main():
     if args.expected_windows is not None and args.expected_windows <= 0:
         cli.error("expected windows must be positive")
 
+    for boundary in (args.start_s, args.end_s):
+        if boundary is not None and not math.isfinite(boundary):
+            cli.error("trace boundaries must be finite")
+    if args.start_s is not None and args.end_s is not None and args.start_s >= args.end_s:
+        cli.error("trace start must precede trace end")
+
     out = new_result_directory(args)
     raw = out / "raw.csv"
     try:
@@ -98,6 +118,8 @@ def main():
                                args.digital_column if args.digital_bit is not None else None,
                                {"s": 1, "ms": .001, "us": .000001}[args.time_unit],
                                {"uA": 1, "mA": 1000, "A": 1000000}[args.current_unit])
+        if args.start_s is not None or args.end_s is not None:
+            samples = trace_window(samples, args.start_s, args.end_s)
         windows = [window.metrics(args.voltage)
                    for window in integrate(samples, args.sample_rate, args.digital_bit)]
         valid = [window for window in windows if window["valid"]]
@@ -122,11 +144,23 @@ def main():
 
 
 
+def trace_window(samples, start_s, end_s):
+    """Keep original timestamps and let gate analysis flag clipped markers."""
+    for sample in samples:
+        if start_s is not None and sample[0] < start_s:
+            continue
+        if end_s is not None and sample[0] > end_s:
+            break
+        yield sample
+
+
 def new_result_directory(args):
     out = args.results / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     out.mkdir(parents=True)
     (out / "metadata.json").write_text(json.dumps(vars(args), default=str, indent=2),
                                        encoding="utf-8")
+    for index, config in enumerate(args.firmware_config or [], start=1):
+        shutil.copyfile(config, out / f"firmware-config-{index}.txt")
     return out
 
 

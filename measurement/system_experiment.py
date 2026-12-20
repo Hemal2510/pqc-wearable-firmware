@@ -8,12 +8,24 @@ from statistical_analysis import summarize
 
 def summarize_server_events(lines):
     counts = Counter()
+    link = Counter()
     accepted_bytes = 0
     reassembly = []
     validation = []
     for line_number, line in enumerate(lines, 1):
         try:
             event = json.loads(line)
+            if event.get("kind") == "link":
+                stage = event["stage"]
+                if stage not in {"connecting", "connected", "subscribed", "watch_key_received",
+                                 "server_key_sent", "disconnected", "connection_error"}:
+                    raise ValueError("unknown link stage")
+                if type(event["monotonic_ns"]) is not int or event["monotonic_ns"] < 0:
+                    raise ValueError("invalid link timestamp")
+                if not isinstance(event["address"], str) or not event["address"]:
+                    raise ValueError("invalid link address")
+                link[stage] += 1
+                continue
             status = event["status"]
             received = event["received_monotonic_ns"]
             decision = event["decision_monotonic_ns"]
@@ -29,7 +41,7 @@ def summarize_server_events(lines):
                 raise ValueError("invalid reassembly duration")
             if status == "accepted" and event["signature_verified"] is not True:
                 raise ValueError("accepted event lacks signature verification")
-        except (KeyError, TypeError, ValueError) as exc:
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"invalid server event on line {line_number}: {exc}") from exc
         counts[status] += 1
         if status == "accepted":
@@ -40,6 +52,7 @@ def summarize_server_events(lines):
     total = counts.total()
     return {
         "outcomes": dict(counts),
+        "link_events": dict(link),
         "completed_reassemblies": total,
         "accepted_bytes": accepted_bytes,
         "acceptance_fraction": counts["accepted"] / total if total else None,
