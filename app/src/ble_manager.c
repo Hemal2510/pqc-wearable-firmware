@@ -385,6 +385,13 @@ int ble_manager_send_data(const uint8_t *data,
         goto out;
     }
     uint16_t mtu = bt_gatt_get_mtu(conn);
+    uint32_t retry_ms = 5;
+    if (IS_ENABLED(CONFIG_WEARABLE_BLE_PACED_RETRY)) {
+        struct bt_conn_info info;
+        if (bt_conn_get_info(conn, &info) == 0 && info.type == BT_CONN_TYPE_LE) {
+            retry_ms = MAX(5U, DIV_ROUND_UP(info.le.interval * 1250U, 1000U));
+        }
+    }
     uint16_t payload = (mtu > 3 + CHUNK_HDR) ? (mtu - 3 - CHUNK_HDR) : 0;
 
     if (payload > CHUNK_BUF_SIZE - CHUNK_HDR) {
@@ -402,6 +409,7 @@ int ble_manager_send_data(const uint8_t *data,
     }
 
     tx_msg_id++;
+    uint32_t generation = ble_manager_connection_generation();
 
     for (uint16_t i = 0; i < total; i++)
     {
@@ -414,13 +422,21 @@ int ble_manager_send_data(const uint8_t *data,
         memcpy(&chunk_buf[CHUNK_HDR], &data[off], n);
 
         int tries = 0;
+        int64_t retry_end = IS_ENABLED(CONFIG_WEARABLE_BLE_PACED_RETRY) ?
+                            k_uptime_get() + 2000 : 0;
         do {
             ret = bt_gatt_notify(conn,
                                  &pqc_service.attrs[TX_VALUE_ATTR_IDX],
                                  chunk_buf,
                                  n + CHUNK_HDR);
             if (ret == -ENOMEM) {
-                k_sleep(K_MSEC(5));   /* TX buffers full, wait for the radio */
+                if (IS_ENABLED(CONFIG_WEARABLE_BLE_PACED_RETRY) &&
+                    (k_uptime_get() >= retry_end ||
+                     generation != ble_manager_connection_generation() ||
+                     !ble_manager_is_connected())) {
+                    break;
+                }
+                k_sleep(K_MSEC(retry_ms));
             }
         } while (ret == -ENOMEM && ++tries < 400);
 
@@ -480,10 +496,10 @@ void ble_manager_notify_status(const char *status)
 
 void ble_manager_disconnect(void)
 {
-    if (current_conn)
-    {
-        bt_conn_disconnect(current_conn,
-                           BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+    struct bt_conn *conn = ref_current_connection();
+    if (conn) {
+        bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+        bt_conn_unref(conn);
     }
 }
 

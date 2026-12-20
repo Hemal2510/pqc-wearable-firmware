@@ -26,6 +26,14 @@ config WEARABLE_EVENT_BLE
     bool "Wake the BLE worker on events"
     default y if WEARABLE_LOW_POWER
 
+config WEARABLE_BLE_PACED_RETRY
+    bool "Pace BLE buffer-pressure retries using the negotiated connection interval"
+    default y if WEARABLE_LOW_POWER
+
+config WEARABLE_CACHE_WATCH_DPK
+    bool "Reuse the encoded watch public key for the current boot"
+    default y if WEARABLE_LOW_POWER
+
 config WEARABLE_REPORT_SECONDS
     int "Minimum interval between report opportunities"
     range 2 60

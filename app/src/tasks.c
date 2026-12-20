@@ -369,6 +369,7 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
     static crypto_packet_t packet;   /* static: keep 4.5 KB off the stack */
     static uint8_t dpk_msg[4 + 2048];
     bool dpk_sent = false;
+    size_t cached_dpk_len = 0;
     uint32_t generation = 0;
     bool retry_dpk = false;
 
@@ -411,10 +412,15 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
         }
         else if (!dpk_sent)
         {
-            size_t l = sizeof(dpk_msg) - 4;
-
-            memcpy(dpk_msg, "DPK\0", 4);
-            crypto_manager_get_mldsa_public_key(dpk_msg + 4, &l);
+            size_t l = cached_dpk_len;
+            if (l == 0) {
+                l = sizeof(dpk_msg) - 4;
+                memcpy(dpk_msg, "DPK\0", 4);
+                crypto_manager_get_mldsa_public_key(dpk_msg + 4, &l);
+                if (IS_ENABLED(CONFIG_WEARABLE_CACHE_WATCH_DPK)) {
+                    cached_dpk_len = l;
+                }
+            }
 
             if (l > 0 && ble_manager_send_data(dpk_msg, 4 + l) == 0)
             {
