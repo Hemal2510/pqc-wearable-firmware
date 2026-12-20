@@ -11,14 +11,14 @@ LOG_MODULE_REGISTER(sensor_manager, LOG_LEVEL_INF);
 /* ─── Tunables ───────────────────────────── */
 #define FINGER_ON_IR       30000 /* IR must reach this to count as "finger on"   */
 #define FINGER_OFF_IR      20000 /* below this ...                               */
-#define FINGER_LOST_SAMPLES 30   /* ... for this many samples (~0.3 s) = removed */
-#define SETTLE_SAMPLES   100     /* ~1 s ignored after the finger lands        */
-#define WIN              500     /* analysis window: ~5 s at ~100 Hz           */
+#define FINGER_LOST_SAMPLES (MAX30102_SAMPLE_HZ * 3 / 10) /* ... for this many samples (~0.3 s) = removed */
+#define SETTLE_SAMPLES   MAX30102_SAMPLE_HZ /* ~1 s ignored after the finger lands        */
+#define WIN              (MAX30102_SAMPLE_HZ * 5) /* analysis window: ~5 s at ~100 Hz           */
 #define MIN_BPM          40
 #define MAX_BPM          180
 #define ACF_MIN_QUALITY  0.40f   /* weaker periodicity than this = rejected    */
 #define DETREND_SEC      1.5f    /* moving-average length for baseline removal */
-#define LAG_CAP          200
+#define LAG_CAP          (MAX30102_SAMPLE_HZ * 2)
 
 /* ─── State ──────────────────────────────── */
 static uint32_t ir_buf[WIN];
@@ -34,7 +34,7 @@ static float x_red[WIN];
 static float prefix[WIN + 1];
 static float acf[LAG_CAP];
 
-static float    fs_est = 100.0f; /* measured sample rate (the chip's clock is not exactly 100 Hz) */
+static float    fs_est = MAX30102_SAMPLE_HZ; /* measured sample rate (the chip's clock is not exactly 100 Hz) */
 static uint32_t fs_cnt;
 static int64_t  fs_t0;
 static bool     fs_skip;
@@ -318,7 +318,7 @@ int sensor_manager_init(void)
     finger  = false;      /* start in "no finger" state */
     reset_window();
 
-    fs_est  = 100.0f;
+    fs_est  = MAX30102_SAMPLE_HZ;
     fs_cnt  = 0;
     fs_skip = false;
     fs_t0   = k_uptime_get();
@@ -329,6 +329,18 @@ int sensor_manager_init(void)
 }
 
 /* ─── Signal Validity Check ──────────────── */
+int sensor_manager_set_active(bool active)
+{
+    int ret = max30102_set_active(active);
+    finger = false;
+    low_cnt = 0;
+    reset_window();
+    fs_cnt = 0;
+    fs_skip = false;
+    fs_t0 = k_uptime_get();
+    return ret;
+}
+
 bool sensor_manager_data_valid(uint32_t ir)
 {
     return (ir > FINGER_ON_IR);
@@ -341,14 +353,34 @@ sensor_data_t sensor_manager_read(void)
     uint32_t red = 0, ir = 0;
     uint32_t n = 0;
 
-    while (n < 64 && max30102_read_fifo(&red, &ir) == 0)
-    {
-        process_sample(red, ir);
-        n++;
+    if (IS_ENABLED(CONFIG_WEARABLE_SENSOR_BURST)) {
+        struct max30102_sample samples[MAX30102_FIFO_DEPTH - 1];
+
+        if (IS_ENABLED(CONFIG_WEARABLE_SENSOR_IRQ)) {
+            max30102_clear_interrupt();
+        }
+        int count = max30102_read_batch(samples);
+        if (count < 0) {
+            reset_window();
+            fs_skip = true;
+            return data;
+        }
+        if (count == 0) {
+            return data;
+        }
+        for (int i = 0; i < count; ++i) {
+            process_sample(samples[i].red, samples[i].ir);
+        }
+        n = count;
+    } else {
+        while (n < 64 && max30102_read_fifo(&red, &ir) == 0) {
+            process_sample(red, ir);
+            n++;
+        }
     }
 
     /* Measure the real sample rate (skip windows where the FIFO may have overflowed) */
-    if (n > 20)
+    if (!IS_ENABLED(CONFIG_WEARABLE_SENSOR_BURST) && n > 20)
     {
         fs_skip = true;
     }
@@ -363,7 +395,7 @@ sensor_data_t sensor_manager_read(void)
         {
             float inst = (float)fs_cnt * 1000.0f / (float)(now - fs_t0);
 
-            if (inst > 80.0f && inst < 120.0f)
+            if (inst > 0.8f * MAX30102_SAMPLE_HZ && inst < 1.2f * MAX30102_SAMPLE_HZ)
             {
                 fs_est = 0.5f * fs_est + 0.5f * inst;
             }
@@ -374,7 +406,7 @@ sensor_data_t sensor_manager_read(void)
         fs_t0   = now;
     }
 
-    if (filled == WIN && since_analysis >= (uint32_t)fs_est)
+    if (filled == WIN && since_analysis >= (uint32_t)(fs_est * CONFIG_WEARABLE_ANALYSIS_MS / 1000.0f))
     {
         since_analysis = 0;
         analyze();

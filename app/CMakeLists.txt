@@ -32,7 +32,6 @@ target_sources(app PRIVATE
      # Core Managers
      
     src/gpio_manager.c
-    src/uart_manager.c
     src/i2c_manager.c
     src/interrupt_manager.c
     src/timer_manager.c
@@ -76,4 +75,5 @@ target_sources_ifdef(CONFIG_WEARABLE_FPGA_BRINGUP app PRIVATE
     src/fpga_bridge.c
     src/ntt_accelerator.c
 )
+target_sources_ifdef(CONFIG_SERIAL app PRIVATE src/uart_manager.c)
 target_sources_ifdef(CONFIG_WEARABLE_MEASUREMENT app PRIVATE src/measurement_gpio.c)

@@ -9,6 +9,8 @@ extern struct k_msgq sensor_queue;
 extern struct k_msgq crypto_queue;
 
 /* ─── Functions ──────────────────────────── */
-void start_tasks(void);
+#include <stdbool.h>
+
+void start_tasks(bool sensor_ready);
 
 #endif

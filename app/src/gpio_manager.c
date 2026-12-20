@@ -54,13 +54,11 @@ void gpio_manager_init(void)
     }
 
     /* ── MAX30102 INT pin setup ── */
-    ret = gpio_pin_configure(gpio0_port,
-                             MAX30102_INT_PIN,
-                             MAX30102_INT_FLAGS);
-    if (ret < 0)
-    {
-        LOG_ERR("Failed to configure MAX30102 INT pin");
-        return;
+    if (IS_ENABLED(CONFIG_WEARABLE_SENSOR_IRQ)) {
+        ret = gpio_pin_configure(gpio0_port, MAX30102_INT_PIN, MAX30102_INT_FLAGS);
+        if (ret < 0) {
+            LOG_ERR("Failed to configure MAX30102 INT pin");
+        }
     }
 
     /* ── FPGA DONE pin setup ── */

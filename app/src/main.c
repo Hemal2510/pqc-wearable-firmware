@@ -118,18 +118,33 @@ int main(void)
 
     /* -- Hardware Layer -- */
     gpio_manager_init();
-    gpio_led_on();
+    if (IS_ENABLED(CONFIG_WEARABLE_STATUS_LEDS)) {
+        gpio_led_on();
+    }
 
 #if SENSOR_BRINGUP
     sensor_bringup();   /* never returns */
 #endif
 
+#ifdef CONFIG_SERIAL
     uart_manager_init();
+#endif
 
-    ret = i2c_manager_init();
-    if (ret < 0)
-    {
-        LOG_ERR("I2C init failed (%d)", ret);
+    bool sensor_ready = false;
+    if (IS_ENABLED(CONFIG_WEARABLE_FULL) || IS_ENABLED(CONFIG_WEARABLE_SENSOR_ONLY)) {
+        ret = i2c_manager_init();
+        if (ret == 0) {
+            ret = sensor_manager_init();
+        }
+        if (ret == 0) {
+            sensor_ready = true;
+            interrupt_manager_init();
+        } else {
+            LOG_ERR("Sensor initialization failed (%d)", ret);
+            if (IS_ENABLED(CONFIG_WEARABLE_SENSOR_ONLY)) {
+                return ret;
+            }
+        }
     }
 
 #ifdef CONFIG_WEARABLE_FPGA_BRINGUP
@@ -140,51 +155,50 @@ int main(void)
     }
 #endif
 
-    /* -- Storage Layer -- */
-    ret = nvs_manager_init();
-    if (ret < 0)
-    {
-        LOG_ERR("NVS init failed (%d)", ret);
-        return -1;
-    }
-
-    /* -- Sensor Layer -- */
-    ret = sensor_manager_init();
-    if (ret < 0)
-    {
-        LOG_WRN("Sensor init failed (%d) - continuing", ret);
-    }
+    if (IS_ENABLED(CONFIG_WEARABLE_FULL)) {
+        /* -- Storage Layer -- */
+        ret = nvs_manager_init();
+        if (ret < 0)
+        {
+            LOG_ERR("NVS init failed (%d)", ret);
+            return -1;
+        }
 
 #ifdef CONFIG_WEARABLE_FPGA_BRINGUP
-    /* -- FPGA Accelerator -- */
-    ret = ntt_accelerator_init();
-    if (ret < 0)
-    {
-        LOG_WRN("NTT accelerator init failed (%d) - continuing", ret);
-    }
+        /* -- FPGA Accelerator -- */
+        ret = ntt_accelerator_init();
+        if (ret < 0)
+        {
+            LOG_WRN("NTT accelerator init failed (%d) - continuing", ret);
+        }
 #endif
 
-    /* -- Crypto Layer -- */
-    ret = crypto_manager_init();
-    if (ret < 0)
-    {
-        LOG_ERR("Crypto init failed (%d)", ret);
-        return -1;
-    }
+        /* -- Crypto Layer -- */
+        ret = crypto_manager_init();
+        if (ret < 0)
+        {
+            LOG_ERR("Crypto init failed (%d)", ret);
+            return -1;
+        }
 
-    /* -- Interrupt Layer -- */
-    interrupt_manager_init();
-    timer_manager_init();
+    }
+    if (IS_ENABLED(CONFIG_WEARABLE_DEBUG_WAKEUPS)) {
+        timer_manager_init();
+    }
 
     /* -- BLE Layer -- */
-    ret = ble_manager_init();
-    if (ret < 0)
-    {
-        LOG_ERR("BLE init failed (%d)", ret);
-        return -1;
+    if (IS_ENABLED(CONFIG_WEARABLE_FULL) || IS_ENABLED(CONFIG_WEARABLE_BLE_ONLY)) {
+        ret = ble_manager_init();
+        if (ret < 0)
+        {
+            LOG_ERR("BLE init failed (%d)", ret);
+            return -1;
+        }
     }
 
-    gpio_led_off();
+    if (IS_ENABLED(CONFIG_WEARABLE_STATUS_LEDS)) {
+        gpio_led_off();
+    }
 
     LOG_INF("=================================");
     LOG_INF("System Initialization Complete");
@@ -193,10 +207,12 @@ int main(void)
     measurement_gpio_set(MEASUREMENT_INIT, false);
 
     /* -- Start RTOS Threads -- */
-    start_tasks();
+    if (IS_ENABLED(CONFIG_WEARABLE_FULL) || IS_ENABLED(CONFIG_WEARABLE_SENSOR_ONLY)) {
+        start_tasks(sensor_ready);
+    }
 
-    /* Main thread sleeps forever */
-    while (1)
+    /* Keep the old diagnostic cadence only when requested. */
+    while (IS_ENABLED(CONFIG_WEARABLE_DEBUG_WAKEUPS))
     {
         k_sleep(K_SECONDS(10));
     }

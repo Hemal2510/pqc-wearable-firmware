@@ -10,3 +10,101 @@ config WEARABLE_FPGA_BRINGUP
 config WEARABLE_MEASUREMENT
     bool "Expose wearable measurement GPIO windows"
     depends on BOARD_NRF5340DK && GPIO
+
+config WEARABLE_LOW_POWER
+    bool "Enable the wearable low-power profile defaults"
+
+config WEARABLE_STATUS_LEDS
+    bool "Enable diagnostic boot and status LEDs"
+    default y if !WEARABLE_LOW_POWER
+
+config WEARABLE_DEBUG_WAKEUPS
+    bool "Run legacy periodic diagnostic tasks"
+    default y if !WEARABLE_LOW_POWER
+
+config WEARABLE_EVENT_BLE
+    bool "Wake the BLE worker on events"
+    default y if WEARABLE_LOW_POWER
+
+config WEARABLE_REPORT_SECONDS
+    int "Minimum interval between report opportunities"
+    range 2 60
+    default 20 if WEARABLE_LOW_POWER
+    default 2
+
+config WEARABLE_SENSOR_BURST
+    bool "Read multiple optical frames per I2C transfer"
+    default y if WEARABLE_LOW_POWER
+
+config WEARABLE_SENSOR_IRQ
+    bool "Use the wired MAX30102 FIFO interrupt"
+    depends on WEARABLE_SENSOR_BURST
+
+config WEARABLE_SENSOR_ON_SECONDS
+    int "Periodic optical acquisition window, zero for continuous"
+    range 0 600
+    default 0
+
+config WEARABLE_SENSOR_OFF_SECONDS
+    int "Optical shutdown interval between windows"
+    range 1 600
+    default 20
+
+config WEARABLE_SENSOR_LED
+    hex "MAX30102 red and IR LED amplitude register"
+    range 0x01 0xff
+    default 0x3f
+
+config WEARABLE_SENSOR_RATE_CODE
+    int "MAX30102 sample-rate field, 0 = 50 Hz, 1 = 100 Hz, 2 = 200 Hz"
+    range 0 2
+    default 1
+
+config WEARABLE_SENSOR_PULSE_CODE
+    int "MAX30102 pulse-width field, 0 through 3"
+    range 0 3
+    default 3
+
+config WEARABLE_ANALYSIS_MS
+    int "Minimum spacing between optical analyses in sample time"
+    range 250 5000
+    default 1000
+
+config WEARABLE_SLOW_ADVERTISING
+    bool "Use explicit 500 to 750 ms advertising intervals"
+
+config WEARABLE_LOW_DUTY_LINK
+    bool "Request a longer BLE interval and peripheral latency"
+
+config WEARABLE_SKIP_LOCAL_KEM
+    bool "Skip unused local KEM keypair in MCU-only reporting"
+    depends on !WEARABLE_FPGA_BRINGUP
+    default y if WEARABLE_LOW_POWER
+
+config WEARABLE_CACHE_SERVER_KEM
+    bool "Cache decoded server public key between reports"
+    default y if WEARABLE_LOW_POWER
+
+config WEARABLE_CRYPTO_GATE
+    int "D2 gate (0 full pipeline, 1 KEM, 2 HKDF, 3 AEAD, 4 sign, 5 NVS)"
+    range 0 5
+    default 0
+    depends on WEARABLE_MEASUREMENT
+
+choice WEARABLE_WORKLOAD
+    prompt "Wearable measurement workload"
+    default WEARABLE_FULL
+
+config WEARABLE_FULL
+    bool "Authenticated wearable operation"
+
+config WEARABLE_IDLE
+    bool "Application idle, no sensor or Bluetooth initialization"
+
+config WEARABLE_SENSOR_ONLY
+    bool "Continuous or periodic sensing without Bluetooth"
+
+config WEARABLE_BLE_ONLY
+    bool "BLE advertising and connection without sensor or PQC"
+
+endchoice

@@ -13,6 +13,15 @@ enum measurement_channel {
     MEASUREMENT_CHANNEL_COUNT
 };
 
+enum measurement_crypto_operation {
+    MEASUREMENT_CRYPTO_PIPELINE,
+    MEASUREMENT_CRYPTO_KEM,
+    MEASUREMENT_CRYPTO_HKDF,
+    MEASUREMENT_CRYPTO_AEAD,
+    MEASUREMENT_CRYPTO_SIGN,
+    MEASUREMENT_CRYPTO_NVS,
+};
+
 #ifdef CONFIG_WEARABLE_MEASUREMENT
 int measurement_gpio_init(void);
 void measurement_gpio_set(enum measurement_channel channel, bool active);
@@ -23,5 +32,18 @@ static inline void measurement_gpio_set(enum measurement_channel channel, bool a
     (void)active;
 }
 #endif
+
+static inline void measurement_crypto_set(enum measurement_crypto_operation operation,
+                                          bool active)
+{
+#ifdef CONFIG_WEARABLE_MEASUREMENT
+    if (CONFIG_WEARABLE_CRYPTO_GATE == operation) {
+        measurement_gpio_set(MEASUREMENT_CRYPTO, active);
+    }
+#else
+    (void)operation;
+    (void)active;
+#endif
+}
 
 #endif

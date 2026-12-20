@@ -81,3 +81,7 @@ app/build*/
 
 app/server/server_keys.json
 app/server/server_state.json
+
+/power-benchmark/
+/power-control/
+/power-routine/

@@ -7,6 +7,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/sys/crc.h>
+#include <zephyr/sys/atomic.h>
 
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/hci.h>
@@ -65,7 +66,35 @@ static const struct bt_data sd[] = {
 };
 
 /* ─── State ──────────────────────────────── */
-static struct bt_conn *current_conn = NULL;
+static struct bt_conn *current_conn;
+static struct k_spinlock connection_lock;
+
+static struct bt_conn *ref_current_connection(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+    struct bt_conn *conn = current_conn ? bt_conn_ref(current_conn) : NULL;
+    k_spin_unlock(&connection_lock, key);
+    return conn;
+}
+static atomic_t connection_generation;
+static void (*state_callback)(void);
+
+void ble_manager_register_state_cb(void (*cb)(void))
+{
+    state_callback = cb;
+}
+
+uint32_t ble_manager_connection_generation(void)
+{
+    return (uint32_t)atomic_get(&connection_generation);
+}
+
+static void signal_state_change(void)
+{
+    if (state_callback != NULL) {
+        state_callback();
+    }
+}
 static ble_rx_cb_t     rx_callback  = NULL;
 
 static K_MUTEX_DEFINE(tx_mutex);
@@ -102,6 +131,7 @@ static void rx_reset(void)
 static void tx_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
 {
     ARG_UNUSED(attr);
+    signal_state_change();
     LOG_INF("TX notifications %s",
             (value == BT_GATT_CCC_NOTIFY) ? "ENABLED" : "disabled");
 }
@@ -213,7 +243,9 @@ static struct bt_gatt_cb gatt_callbacks = {
 static int start_advertising(void)
 {
     measurement_gpio_set(MEASUREMENT_ADVERTISING, true);
-    int err = bt_le_adv_start(BT_LE_ADV_CONN,
+    const struct bt_le_adv_param *params = IS_ENABLED(CONFIG_WEARABLE_SLOW_ADVERTISING)
+        ? BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONNECTABLE, 800, 1200, NULL) : BT_LE_ADV_CONN;
+    int err = bt_le_adv_start(params,
                               ad, ARRAY_SIZE(ad),
                               sd, ARRAY_SIZE(sd));
     if (err && err != -EALREADY) {
@@ -233,9 +265,19 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
 
     measurement_gpio_set(MEASUREMENT_ADVERTISING, false);
     measurement_gpio_set(MEASUREMENT_CONNECTED, true);
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
     current_conn = bt_conn_ref(conn);
+    k_spin_unlock(&connection_lock, key);
     rx_reset();
+    atomic_inc(&connection_generation);
+    signal_state_change();
     LOG_INF("BLE Connected");
+    if (IS_ENABLED(CONFIG_WEARABLE_LOW_DUTY_LINK)) {
+        int ret = bt_conn_le_param_update(conn, BT_LE_CONN_PARAM(48, 80, 4, 500));
+        if (ret) {
+            LOG_WRN("Low-duty link parameter request failed (%d)", ret);
+        }
+    }
 }
 
 static void on_disconnected(struct bt_conn *conn,
@@ -246,12 +288,15 @@ static void on_disconnected(struct bt_conn *conn,
     measurement_gpio_set(MEASUREMENT_CONNECTED, false);
     LOG_INF("BLE Disconnected (reason %d)", reason);
 
-    if (current_conn)
-    {
-        bt_conn_unref(current_conn);
-        current_conn = NULL;
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+    struct bt_conn *released = current_conn;
+    current_conn = NULL;
+    k_spin_unlock(&connection_lock, key);
+    if (released) {
+        bt_conn_unref(released);
     }
     rx_reset();
+    signal_state_change();
 }
 
 /* Called once the connection object is fully released: safe to advertise again */
@@ -299,45 +344,47 @@ int ble_manager_init(void)
 /* ─── Status helpers ─────────────────────── */
 bool ble_manager_is_connected(void)
 {
-    return (current_conn != NULL);
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+    bool connected = current_conn != NULL;
+    k_spin_unlock(&connection_lock, key);
+    return connected;
 }
 
 bool ble_manager_is_ready(void)
 {
-    if (current_conn == NULL) {
+    struct bt_conn *conn = ref_current_connection();
+    if (conn == NULL) {
         return false;
     }
-    return bt_gatt_is_subscribed(current_conn,
-                                 &pqc_service.attrs[TX_VALUE_ATTR_IDX],
-                                 BT_GATT_CCC_NOTIFY);
+    bool ready = bt_gatt_is_subscribed(conn, &pqc_service.attrs[TX_VALUE_ATTR_IDX],
+                                       BT_GATT_CCC_NOTIFY);
+    bt_conn_unref(conn);
+    return ready;
 }
 
 /* ─── Send Data (chunked) ────────────────── */
 int ble_manager_send_data(const uint8_t *data,
                           uint16_t       len)
 {
-    if (current_conn == NULL)
-    {
-        LOG_WRN("BLE not connected, cannot send");
-        return -ENOTCONN;
-    }
-
     if (len == 0 || len > BLE_MAX_PACKET_SIZE)
     {
         LOG_ERR("Bad message size: %d", len);
         return -EMSGSIZE;
     }
 
-    if (!ble_manager_is_ready())
-    {
-        LOG_WRN("Client has not enabled notifications yet");
-        return -EACCES;
-    }
-
     k_mutex_lock(&tx_mutex, K_FOREVER);
-
+    struct bt_conn *conn = ref_current_connection();
     int ret = 0;
-    uint16_t mtu = bt_gatt_get_mtu(current_conn);
+    if (conn == NULL) {
+        ret = -ENOTCONN;
+        goto out;
+    }
+    if (!bt_gatt_is_subscribed(conn, &pqc_service.attrs[TX_VALUE_ATTR_IDX],
+                               BT_GATT_CCC_NOTIFY)) {
+        ret = -EACCES;
+        goto out;
+    }
+    uint16_t mtu = bt_gatt_get_mtu(conn);
     uint16_t payload = (mtu > 3 + CHUNK_HDR) ? (mtu - 3 - CHUNK_HDR) : 0;
 
     if (payload > CHUNK_BUF_SIZE - CHUNK_HDR) {
@@ -368,7 +415,7 @@ int ble_manager_send_data(const uint8_t *data,
 
         int tries = 0;
         do {
-            ret = bt_gatt_notify(current_conn,
+            ret = bt_gatt_notify(conn,
                                  &pqc_service.attrs[TX_VALUE_ATTR_IDX],
                                  chunk_buf,
                                  n + CHUNK_HDR);
@@ -387,6 +434,9 @@ int ble_manager_send_data(const uint8_t *data,
     ret = 0;
 
 out:
+    if (conn != NULL) {
+        bt_conn_unref(conn);
+    }
     k_mutex_unlock(&tx_mutex);
     return ret;
 }

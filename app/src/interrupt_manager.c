@@ -19,7 +19,9 @@ static void max30102_int_callback(
     struct gpio_callback *cb,
     uint32_t pins)
 {
-    max30102_clear_interrupt();
+    ARG_UNUSED(dev);
+    ARG_UNUSED(cb);
+    ARG_UNUSED(pins);
     k_sem_give(&max30102_data_sem);
 }
 
@@ -41,10 +43,10 @@ int interrupt_manager_init(void)
     LOG_INF("Initializing Interrupt Manager...");
 
     /* ── MAX30102 ── */
-    gpio_manager_register_max30102_callback(
-        max30102_int_callback);
-
-    gpio_manager_enable_max30102_int();
+    if (IS_ENABLED(CONFIG_WEARABLE_SENSOR_IRQ)) {
+        gpio_manager_register_max30102_callback(max30102_int_callback);
+        gpio_manager_enable_max30102_int();
+    }
 
     LOG_INF("MAX30102 interrupt configured");
 

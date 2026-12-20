@@ -6,6 +6,7 @@
 
 #include "crypto_manager.h"
 #include "nvs_manager.h"
+#include "measurement_gpio.h"
 #include "ntt_accelerator.h"
 
 /* wolfSSL includes */
@@ -274,12 +275,16 @@ int crypto_manager_init(void)
     }
 
     nvs_manager_load_device_id(&device_id);
-    nvs_manager_load_seq_number(&seq_number);
+    ret = nvs_manager_load_seq_number(&seq_number);
+    if (ret < 0) {
+        return ret;
+    }
 
     LOG_INF("Device ID: %u  Seq: %u",
             device_id, seq_number);
 
-    ret = load_or_generate_keys();
+    ret = IS_ENABLED(CONFIG_WEARABLE_SKIP_LOCAL_KEM) ?
+          generate_dsa_keys() : load_or_generate_keys();
     if (ret != 0)
     {
         LOG_ERR("Key initialization failed: %d", ret);
@@ -296,7 +301,7 @@ int crypto_manager_init(void)
 }
 
 /* ─── Set Server Public Key (trust on first use) ─── */
-int crypto_manager_set_server_pk(const uint8_t *pk,
+static int set_server_pk(const uint8_t *pk,
                                  size_t         len)
 {
     if (len != KYBER768_PUBLIC_KEY_SIZE)
@@ -320,23 +325,39 @@ int crypto_manager_set_server_pk(const uint8_t *pk,
         return -EPERM;
     }
 
+    int ret = nvs_manager_save_server_pk(pk, len);
+    if (ret < 0) {
+        return ret;
+    }
     memcpy(server_pk, pk, len);
     server_pk_loaded = true;
-    nvs_manager_save_server_pk(pk, len);
 
     LOG_INF("PAIRED: pinned server public key (fp 0x%08x)",
             pk_fp(pk, len));
     return 0;
 }
 
+K_MUTEX_DEFINE(server_pk_mutex);
+
+int crypto_manager_set_server_pk(const uint8_t *pk, size_t len)
+{
+    k_mutex_lock(&server_pk_mutex, K_FOREVER);
+    int ret = set_server_pk(pk, len);
+    k_mutex_unlock(&server_pk_mutex);
+    return ret;
+}
+
 bool crypto_manager_has_server_pk(void)
 {
-    return server_pk_loaded;
+    k_mutex_lock(&server_pk_mutex, K_FOREVER);
+    bool loaded = server_pk_loaded;
+    k_mutex_unlock(&server_pk_mutex);
+    return loaded;
 }
 
 bool crypto_manager_is_paired(void)
 {
-    return server_pk_loaded;
+    return crypto_manager_has_server_pk();
 }
 
 /* Clear the pairing: an all-zero stored key means "not paired" */
@@ -344,9 +365,16 @@ int crypto_manager_unpair(void)
 {
     static const uint8_t zeros[KYBER768_PUBLIC_KEY_SIZE];
 
-    secure_zero(server_pk, sizeof(server_pk));
-    server_pk_loaded = false;
-    nvs_manager_save_server_pk(zeros, sizeof(zeros));
+    k_mutex_lock(&server_pk_mutex, K_FOREVER);
+    int ret = nvs_manager_save_server_pk(zeros, sizeof(zeros));
+    if (ret == 0) {
+        secure_zero(server_pk, sizeof(server_pk));
+        server_pk_loaded = false;
+    }
+    k_mutex_unlock(&server_pk_mutex);
+    if (ret < 0) {
+        return ret;
+    }
 
     LOG_WRN("Pairing cleared: the next server key received will be pinned");
     return 0;
@@ -356,6 +384,10 @@ int crypto_manager_unpair(void)
 void crypto_manager_get_device_public_key(uint8_t *pk_out,
                                           size_t  *len_out)
 {
+    if (IS_ENABLED(CONFIG_WEARABLE_SKIP_LOCAL_KEM)) {
+        *len_out = 0;
+        return;
+    }
     memcpy(pk_out, kyber_pk, KYBER768_PUBLIC_KEY_SIZE);
     *len_out = KYBER768_PUBLIC_KEY_SIZE;
 }
@@ -377,6 +409,55 @@ void crypto_manager_get_mldsa_public_key(uint8_t *pk_out,
     *len_out = len;
 }
 
+/* The mutex covers the key object and its matching pinned bytes. */
+static int encapsulate_for_server(uint8_t *ciphertext, uint8_t *secret)
+{
+#ifdef CONFIG_WEARABLE_CACHE_SERVER_KEM
+    static MlKemKey cached;
+    static uint8_t cached_pk[KYBER768_PUBLIC_KEY_SIZE];
+    static bool ready;
+    MlKemKey *key = &cached;
+#else
+    MlKemKey local;
+    MlKemKey *key = &local;
+    bool ready = false;
+#endif
+    int ret = -EACCES;
+
+    k_mutex_lock(&server_pk_mutex, K_FOREVER);
+#ifdef CONFIG_WEARABLE_CACHE_SERVER_KEM
+    if (ready && (!server_pk_loaded || memcmp(cached_pk, server_pk, sizeof(cached_pk)))) {
+        wc_MlKemKey_Free(key);
+        ready = false;
+    }
+#endif
+    if (!server_pk_loaded) {
+        goto out;
+    }
+    if (!ready) {
+        ret = wc_MlKemKey_Init(key, WC_ML_KEM_768, NULL, INVALID_DEVID);
+        if (ret != 0) {
+            goto out;
+        }
+        ret = wc_MlKemKey_DecodePublicKey(key, server_pk, sizeof(server_pk));
+        if (ret != 0) {
+            wc_MlKemKey_Free(key);
+            goto out;
+        }
+#ifdef CONFIG_WEARABLE_CACHE_SERVER_KEM
+        memcpy(cached_pk, server_pk, sizeof(cached_pk));
+        ready = true;
+#endif
+    }
+    ret = wc_MlKemKey_Encapsulate(key, ciphertext, secret, &rng);
+#ifndef CONFIG_WEARABLE_CACHE_SERVER_KEM
+    wc_MlKemKey_Free(key);
+#endif
+out:
+    k_mutex_unlock(&server_pk_mutex);
+    return ret;
+}
+
 /* ─── Encrypt Sensor Data ──────────────────
  * ML-KEM encapsulate -> HKDF-SHA256 -> ChaCha20-Poly1305
  * AAD = header (device_id | seq | timestamp)
@@ -391,58 +472,32 @@ int crypto_manager_encrypt_sensor_data(
     uint8_t key[32];
     uint8_t nonce[12];
     uint8_t plain[16];
-    uint8_t aad[12];
-    MlKemKey server_key;
-
-    if (!server_pk_loaded)
-    {
-        LOG_ERR("Server public key not set");
-        return -EACCES;
-    }
-
     crypto_status = CRYPTO_PROCESSING;
-
-    ret = wc_MlKemKey_Init(&server_key,
-                           WC_ML_KEM_768,
-                           NULL,
-                           INVALID_DEVID);
-    if (ret != 0)
-    {
-        LOG_ERR("Server key init failed: %d", ret);
-        goto error;
-    }
-
-    ret = wc_MlKemKey_DecodePublicKey(&server_key,
-                                      server_pk,
-                                      KYBER768_PUBLIC_KEY_SIZE);
-    if (ret != 0)
-    {
-        LOG_ERR("Server key decode failed: %d", ret);
-        wc_MlKemKey_Free(&server_key);
-        goto error;
-    }
-
-    ret = wc_MlKemKey_Encapsulate(&server_key,
-                                  packet->ciphertext,
-                                  shared_secret,
-                                  &rng);
-    wc_MlKemKey_Free(&server_key);
-
-    if (ret != 0)
-    {
+    measurement_crypto_set(MEASUREMENT_CRYPTO_KEM, true);
+    ret = encapsulate_for_server(packet->ciphertext, shared_secret);
+    measurement_crypto_set(MEASUREMENT_CRYPTO_KEM, false);
+    if (ret != 0) {
         LOG_ERR("Encapsulation failed: %d", ret);
         goto error;
     }
 
     /* Header first: it is authenticated (AAD) and signed */
-    nvs_manager_increment_seq(&seq_number);
+    measurement_crypto_set(MEASUREMENT_CRYPTO_NVS, true);
+    ret = nvs_manager_increment_seq(&seq_number);
+    measurement_crypto_set(MEASUREMENT_CRYPTO_NVS, false);
+    if (ret < 0) {
+        LOG_ERR("Sequence persistence failed: %d", ret);
+        goto error;
+    }
     packet->device_id      = device_id;
     packet->seq_number     = seq_number;
     packet->timestamp      = k_uptime_get_32();
     packet->ciphertext_len = WC_ML_KEM_768_CIPHER_TEXT_SIZE;
 
+    measurement_crypto_set(MEASUREMENT_CRYPTO_HKDF, true);
     ret = derive_aead(shared_secret, packet->device_id,
                       packet->seq_number, key, nonce);
+    measurement_crypto_set(MEASUREMENT_CRYPTO_HKDF, false);
     if (ret != 0)
     {
         LOG_ERR("HKDF failed: %d", ret);
@@ -458,13 +513,13 @@ int crypto_manager_encrypt_sensor_data(
     plain[5] = (data->raw_ir >> 8)     & 0xFF;
     plain[6] = (data->raw_ir)          & 0xFF;
 
-    memcpy(aad, packet, 12);   /* device_id | seq | timestamp */
-
+    measurement_crypto_set(MEASUREMENT_CRYPTO_AEAD, true);
     ret = wc_ChaCha20Poly1305_Encrypt(key, nonce,
-                                      aad, sizeof(aad),
+                                      (const uint8_t *)packet, 12,
                                       plain, sizeof(plain),
                                       packet->encrypted_data,        /* 16 B ciphertext */
                                       packet->encrypted_data + 16);  /* 16 B tag */
+    measurement_crypto_set(MEASUREMENT_CRYPTO_AEAD, false);
     if (ret != 0)
     {
         LOG_ERR("ChaCha20-Poly1305 failed: %d", ret);
@@ -488,6 +543,8 @@ int crypto_manager_encrypt_sensor_data(
 error:
     secure_zero(shared_secret, sizeof(shared_secret));
     secure_zero(key, sizeof(key));
+    secure_zero(nonce, sizeof(nonce));
+    secure_zero(plain, sizeof(plain));
     crypto_status = CRYPTO_ERROR;
     packet->valid = false;
     return ret;
@@ -515,6 +572,7 @@ int crypto_manager_sign_packet(crypto_packet_t *packet)
     memcpy(msg + n, packet->encrypted_data, packet->data_len);
     n += packet->data_len;
 
+    measurement_crypto_set(MEASUREMENT_CRYPTO_SIGN, true);
     ret = wc_MlDsaKey_SignCtx(&dsa_key,
                               NULL, 0,
                               packet->signature,
@@ -522,6 +580,7 @@ int crypto_manager_sign_packet(crypto_packet_t *packet)
                               msg,
                               (word32)n,
                               &rng);
+    measurement_crypto_set(MEASUREMENT_CRYPTO_SIGN, false);
     if (ret != 0)
     {
         LOG_ERR("ML-DSA signing failed: %d", ret);
