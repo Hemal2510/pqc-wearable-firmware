@@ -100,4 +100,73 @@ Use the GUI for Ampere Meter acquisition today, then adapt the report time/curre
 4. Profile P3 before changing implementation. Review persistence and key-lifecycle decisions separately. Retest verified traffic, resets and interoperability for every variant, with no protocol or security changes.
 5. Combine candidates only after their isolated comparisons. Repeat the full workload against baseline and report any interaction. Evaluate P4 only with an approved use case and explicit approval for any protocol or security changes.
 
-No firmware changes or physical validation were performed as part of this plan.
+## Implementation on power-optimization
+
+The original reference remains `measurement` at `ea52d66`. Build and compare the optimized two-second profile first. Then change only the report interval to 20 seconds to quantify the reduced workload separately. The below-5 mW target remains a physical measurement objective.
+
+| Area | Implemented | Pending physical or architecture review |
+|---|---|---|
+| MCU | Low-power defaults gate boot/report/status LEDs and the 100 ms LED worker, timer and time-sync placeholders. Main returns after startup. App UART is optional and the HCI IPC image has a separate serial-off fragment. BLE worker blocks on RX, subscription, connection and report events, with a timed retry only after a failed public-key send. | Measure idle residency and confirm clocks, DC/DC, debug interface effects and restart behavior. System OFF, board-specific runtime suspend and CPU clock changes were deferred pending hardware evidence. Changing deep sleep settings could break IPC, advertising or optical acquisition. |
+| Optical | Burst FIFO reads with overflow invalidation, optional data-ready watermark interrupt with timed fallback, 100 or 400 kHz test configuration, optical sample/pulse/amplitude settings, optional FPU and periodic shutdown with FIFO and estimator restart. The default is continuous with unchanged optical settings. | Verify IRQ routing and FIFO behavior, test all acquisition modes with raw signals, check HR and SpO₂ against the baseline/reference and choose a lower LED amplitude only after validation. The periodic profile loses contact visibility during shutdown. |
+| BLE | Optional slow advertising and long-interval/peripheral-latency request. Connection references stay live during fragmented sends. Optional buffer-pressure pacing uses the negotiated interval, and the encoded watch public key can be reused until reboot. The server records BLE milestones in the same JSONL as report outcomes. | Measure actual negotiated parameters, retransmission and range on the Windows central. PHY, controller data length, TX power, controller completion-driven flow control and fast-to-slow switching remain independent experiments. Automatic connect/transmit/disconnect is deferred until a repeatable central policy and host-delivery criterion are specified. |
+| PQC and NVS | MCU-only variant skips the unused local KEM key path, optionally caches the decoded pinned server public key, reuses the packet header directly as AEAD AAD and instruments KEM, HKDF, AEAD, signing and counter persistence. Sequence storage errors now reject the report, and the counter cannot wrap. | Retest fresh enrollment, reboot, re-pair, persisted sequence recovery and FIPS 204 interoperability on hardware. Algorithm implementations, key lifetimes, per-report randomness, wire format and replay policy are retained. Counter write amortization and key-lifetime changes require separate review. Algorithm-internal optimization was deferred while API-level energy attribution is pending. |
+| Measurement | Named profiles, archived generated configs, selectable CSV windows, server lifecycle summaries and selectable D2 operation gates. | Verify the PPK2 against the official GUI and a known load. Align instrument and server events via a physical shared reference before calculating one-way latency. The CLI uses one GPIO channel per report invocation and the current live acquisition path supports Source Meter. Use the Nordic GUI for Ampere Meter captures. |
+
+### Build and flash a profile
+
+Run from the repository root in the nRF Connect SDK 2.9.3 terminal. The same fragments can be configured in VS Code as **Extra Kconfig fragments**. Apply network-core fragments through the separate CMake argument.
+
+```powershell
+$profile = 'benchmark'
+$extra = 'measurement.conf;low-power.conf;benchmark.conf'
+$net = (Resolve-Path app/net-low-power.conf).Path.Replace('\', '/')
+west build --sysbuild -b nrf5340dk/nrf5340/cpuapp app -d "build-$profile" -- "-Dapp_EXTRA_CONF_FILE=$extra" "-Dhci_ipc_EXTRA_CONF_FILE=$net"
+Select-String "build-$profile/app/zephyr/.config" 'CONFIG_WEARABLE_|CONFIG_TICKLESS_KERNEL|CONFIG_SERIAL'
+Select-String "build-$profile/hci_ipc/zephyr/.config" 'CONFIG_TICKLESS_KERNEL|CONFIG_SERIAL|CONFIG_UART_CONSOLE'
+west flash -d "build-$profile"
+```
+
+| Profile | Value for `$extra` |
+|---|---|
+| Original baseline | Flash the preserved `ea52d66` measurement image. To rebuild it, use the baseline commands while the branch is `measurement` and omit the network override. |
+| Updated control at 2 s | `measurement.conf` with the network override omitted. Includes the shared correctness fixes, so label it separately from the original. |
+| Optimized benchmark at 2 s | `measurement.conf;low-power.conf;benchmark.conf` |
+| Optimized routine at 20 s | `measurement.conf;low-power.conf` |
+| Periodic optical sensing | `measurement.conf;low-power.conf;periodic.conf` (12 s on, 8 s off) |
+| Application idle | `measurement.conf;low-power.conf;idle.conf` |
+| Sensor only | `measurement.conf;low-power.conf;sensor-only.conf` |
+| BLE only | `measurement.conf;low-power.conf;ble-only.conf` |
+| Individual operation | Use the benchmark fragments and append an override containing `CONFIG_WEARABLE_CRYPTO_GATE=1` for KEM, 2 for HKDF, 3 for AEAD, 4 for signing or 5 for sequence storage. D2 mode 0 is the existing combined pipeline. |
+
+These isolation profiles skip application startup work. The same sysbuild network image is present. For an idle or BLE-only trace, independently turn off or exclude the sensor rail to avoid including an externally powered sensor that was left running from an earlier build. The BLE-only profile provides advertising and GATT connection without PQC provisioning or reports. D2 operation profiles run in otherwise normal authenticated reporting and measure whole-rail energy during each marked operation.
+
+Append `sensor-irq.conf`, `sensor-fpu.conf` or `diagnostic-leds.conf` separately. For 400 kHz I²C, append the CMake argument `-Dapp_EXTRA_DTC_OVERLAY_FILE=sensor-fast-i2c.overlay`. The IRQ requires a compatible open-drain logic signal wired from MAX30102 INT to DK P0.28 with common ground and an appropriate pull-up. Check the breakout schematic and signal voltage physically before connecting. The timeout fallback runs even if the wire is absent. For 15, 30 or 60 seconds, append a fragment setting `CONFIG_WEARABLE_REPORT_SECONDS` to that value. Use a separate build directory per configuration. Report opportunities and analysis interval are independent. A valid optical result still requires settling and a full time window after finger contact.
+
+For capture and analysis use the earlier commands and add `--profile benchmark --board-mode default` or the corresponding labels. Pass `--firmware-config` followed by the app and controller generated `.config` paths to archive them. The report command accepts `--start-s` and `--end-s` to exclude startup or cut a fixed steady-state window. Match the server log to the same run and phase manually. A trimmed power window does not automatically crop the server's separate clock.
+
+### DEFAULT and nRF ONLY measurements
+
+1. In DEFAULT mode, first repeat the original supply path and document everything powered through the PPK2. Keep board revision, rail voltage, wiring, sensor supply, RF geometry and marker setup fixed for A/B comparisons.
+2. For nRF ONLY, use the board revision's isolation switch and verified supply/rail routing. Program in the supported configuration before switching to the measurement setup. Check what remains powered, including the breakout supply and any backfeed through signal lines. Keep separate labels for SoC-only, SoC plus sensor, and whole-DK measurements. [Nordic nRF only mode](https://docs.nordicsemi.com/r/bundle/ug_nrf5340_dk/page/ug/dk/nrf_only_mode.html) · [Nordic current-measurement setup](https://docs.nordicsemi.com/r/bundle/ug_nrf5340_dk/page/ug/dk/hw_measure_current.html)
+3. Select PPK2 mode to match the wiring. In Source Meter mode the PPK2 supplies the verified rail. In Ampere Meter mode use an external supply and the Nordic GUI, then export the trace for Python analysis. Verify the logic-reference level and ground. Compare known-load, idle, no-finger, steady reporting and reconnect runs before integrating the measurements. [Nordic PPK2 Ampere Meter guide](https://docs.nordicsemi.com/r/bundle/ug_ppk2/page/ug/ppk/measure_current_ampere_meter.html)
+
+### Local build artifacts and change inventory
+
+From the repository root in the SDK terminal, flash one build directory at a time after selecting the intended DK. Use `west flash -d build-frozen-baseline` for the archived `ea52d66` build, `west flash -d power-benchmark` for the optimized 2 s trial, or `west flash -d power-routine` for the optimized 20 s trial. `power-control` is the updated 2 s control. `build-power-sensor-variants` is the combined periodic, 400 kHz, IRQ and FPU compilation check. For attribution, build and measure each sensor option separately.
+
+| Area | Changed files |
+|---|---|
+| Firmware configuration | `.gitignore`, `app/CMakeLists.txt`, `app/Kconfig`, and new fragments in `app/` named `benchmark.conf`, `ble-only.conf`, `diagnostic-leds.conf`, `idle.conf`, `low-power.conf`, `net-low-power.conf`, `periodic.conf`, `sensor-fast-i2c.overlay`, `sensor-fpu.conf`, `sensor-irq.conf`, `sensor-only.conf` |
+| Firmware interfaces | `app/include/ble_manager.h`, `max30102.h`, `measurement_gpio.h`, `sensor_manager.h`, `tasks.h` |
+| Firmware implementation | `app/src/ble_manager.c`, `crypto_manager.c`, `gpio_manager.c`, `interrupt_manager.c`, `main.c`, `max30102.c`, `nvs_manager.c`, `sensor_manager.c`, `tasks.c` |
+| Measurement and server | `app/server/server.py`, `measurement/measure.py`, `measurement/system_experiment.py`, `measurement/tests/test_system_experiment.py` |
+| Documentation | `POWER_OPTIMIZATION_PLAN.md` |
+
+Use `git diff --name-status measurement..power-optimization` for the Git file inventory. The worktree's existing experimental JSONL is outside the commits.
+
+### Verification completed on the bench workstation
+
+- NCS 2.9.3 built the frozen reference, updated control, optimized benchmark and optimized routine. Generated configs confirm the 2 s and 20 s cadences, measurement GPIOs, tickless operation on both cores and serial disabled in both optimized domains.
+- The combined sensor build enabled hardware FPU and context sharing, the FIFO IRQ and a 12 s acquisition window. Its generated I²C devicetree resolves to 400 kHz.
+- Nine Python tests passed. A synthetic current trace exercised D2 window selection, energy integration and config archiving. A host-only smoke test used fresh fixture keys, accepted two FIPS 204 authenticated packets, rejected a duplicate sequence and verified JSONL lifecycle/outcome summaries.
+- The build and host checks do not establish power savings, FIFO behavior on the actual sensor, BLE interoperability with the flashed device, or optical accuracy. Run the hardware acceptance sequence with the preserved baseline before evaluating the target.
