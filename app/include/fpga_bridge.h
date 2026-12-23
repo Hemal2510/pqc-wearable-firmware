@@ -21,6 +21,10 @@ struct fpga_stats {
 int fpga_bridge_init(void);
 int fpga_bridge_set_frequency(uint32_t hz);
 int fpga_transform_poly(const uint16_t *in, uint16_t *out, enum fpga_transform op);
+/* Three-vector dot product in the ML-KEM-768 K-PKE decrypt path.
+ * secret_ntt is in the FIPS NTT domain. coeffs and out are normal coefficients.
+ */
+int fpga_dot_inverse(const int16_t *secret_ntt, const int16_t *coeffs, uint16_t *out);
 void fpga_stats_reset(void);
 struct fpga_stats fpga_stats_get(void);
 void fpga_clear(void *address, unsigned int length);

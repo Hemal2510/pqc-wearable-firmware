@@ -52,7 +52,9 @@ module ntt_top #(
 
     wire                    ext_we;
     wire [9:0]               ext_addr;
-    wire [1:0]               start_slot;
+    wire [1:0]               start_slot, poly_lhs, poly_rhs;
+    wire [7:0]               poly_op;
+    wire                     start_poly;
     wire [15:0]             ext_wdata;
     wire [15:0]             ext_rdata;
     wire                    start_pulse;
@@ -77,13 +79,15 @@ module ntt_top #(
             .clk(clk), .rst(rst_int), .sclk(sclk), .cs_n(cs_n), .mosi(mosi), .miso(miso),
             .ext_we(ext_we), .ext_addr(ext_addr), .ext_wdata(ext_wdata), .ext_rdata(ext_rdata),
             .start_pulse(start_pulse), .start_inv_pulse(start_inv_pulse),
-            .reset_pulse(soft_rst_pulse), .operation(), .dst(start_slot), .lhs(), .rhs(),
+            .reset_pulse(soft_rst_pulse), .operation(poly_op), .dst(start_slot),
+            .lhs(poly_lhs), .rhs(poly_rhs), .start_poly_pulse(start_poly),
             .busy_i(busy_o), .done_i(done_o), .done_irq(guarded_done)
         );
     end else begin : legacy_interface
         assign guarded_done = done_o;
         assign ext_addr[9:8] = 0;
         assign start_slot = 0;
+        assign {start_poly, poly_op, poly_lhs, poly_rhs} = 0;
         spi_slave spi_inst (
         .clk(clk), .rst(rst_int),
         .sclk(sclk), .cs_n(cs_n), .mosi(mosi), .miso(miso),
@@ -98,6 +102,7 @@ module ntt_top #(
     controller ctrl_inst (
         .clk(clk), .rst(ctrl_rst),
         .start_i(start_pulse), .start_inv_i(start_inv_pulse), .start_slot(start_slot),
+        .start_poly_i(start_poly), .poly_op(poly_op), .poly_lhs(poly_lhs), .poly_rhs(poly_rhs),
         .done_o(done_o), .busy_o(busy_o),
         .ext_we(ext_we), .ext_addr(ext_addr),
         .ext_wdata(ext_wdata), .ext_rdata(ext_rdata)

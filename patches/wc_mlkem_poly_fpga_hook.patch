@@ -1,8 +1,7 @@
 diff --git a/wolfcrypt/src/wc_mlkem_poly.c b/wolfcrypt/src/wc_mlkem_poly.c
-index aa3d7835d..0845a3edb 100644
 --- a/wolfcrypt/src/wc_mlkem_poly.c
 +++ b/wolfcrypt/src/wc_mlkem_poly.c
-@@ -212,8 +212,17 @@ const sword16 zetas[MLKEM_N / 2] = {
+@@ -212,8 +212,17 @@
   *
   * @param  [in, out]  r  Polynomial to transform.
   */
@@ -20,7 +19,7 @@ index aa3d7835d..0845a3edb 100644
  #ifdef WOLFSSL_MLKEM_SMALL
      unsigned int len;
      unsigned int k;
-@@ -588,8 +597,17 @@ const sword16 zetas_inv[MLKEM_N / 2] = {
+@@ -588,8 +597,17 @@
   *
   * @param  [in, out]  r  Polynomial to transform.
   */
@@ -38,3 +37,41 @@ index aa3d7835d..0845a3edb 100644
  #ifdef WOLFSSL_MLKEM_SMALL
      unsigned int len;
      unsigned int k;
+@@ -2221,23 +2239,25 @@
+  * @param  [in]       v  Encapsulated message polynomial.
+  * @param  [in]       k  Number of polynomials in vector.
+  */
++#ifdef USE_FPGA_POLY_DOT
++extern int fpga_mlkem_dot_inv(sword16* r, const sword16* a, const sword16* b);
++#endif
+ static void mlkem_decapsulate_c(const sword16* s, sword16* w, sword16* u,
+     const sword16* v, int k)
+ {
+     int i;
+ 
+-    /* Transform u. All of result used in calculation of w.
+-     * Step 6: ... NTT(u') */
+-    for (i = 0; i < k; ++i) {
+-        mlkem_ntt(u + i * MLKEM_N);
+-    }
+-
+-    /* Multiply private key by u into w polynomial.
+-     * Step 6: ... s_hat_trans o NTT(u') */
+-    mlkem_pointwise_acc_mont(w, s, u, (unsigned int)k);
+-    /* Inverse transform w.
+-     * Step 6: ... InvNTT(s_hat_trans o NTT(u')) */
+-    mlkem_invntt(w);
++#ifdef USE_FPGA_POLY_DOT
++    if (!fpga_mlkem_enabled() || k != 3 || fpga_mlkem_dot_inv(w, s, u) != 0)
++#endif
++    {
++        /* Step 6: InvNTT(s_hat_trans o NTT(u')). */
++        for (i = 0; i < k; ++i) {
++            mlkem_ntt(u + i * MLKEM_N);
++        }
++        mlkem_pointwise_acc_mont(w, s, u, (unsigned int)k);
++        mlkem_invntt(w);
++    }
+     /* Subtract errors (in w) out of v and reduce into w.
+      * Step 6: w <- v' - InvNTT(s_hat_trans o NTT(u')) */
+     for (i = 0; i < MLKEM_N; ++i) {

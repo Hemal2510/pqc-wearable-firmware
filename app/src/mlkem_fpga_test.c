@@ -114,7 +114,7 @@ static void test_thread(void *a, void *b, void *c)
     bad += cmp("sw ss", run_sw.ss_e, run_sw.ss_d, SS_SZ);
 
     /* ---- FPGA ---- */
-    g_fpga_ntt_calls = g_fpga_intt_calls = g_fpga_fallbacks = 0;
+    g_fpga_ntt_calls = g_fpga_intt_calls = g_fpga_fallbacks = g_fpga_dot_calls = 0;
     fpga_mlkem_set_enabled(1);
     LOG_INF("FPGA run (slow, SPI is still 250 kHz)...");
     if (do_run(&run_hw)) {
@@ -126,8 +126,8 @@ static void test_thread(void *a, void *b, void *c)
     fpga_mlkem_set_enabled(0);
     LOG_INF("fpga: keygen %u ms, encaps %u ms, decaps %u ms",
             run_hw.t_key, run_hw.t_enc, run_hw.t_dec);
-    LOG_INF("fpga calls: NTT=%u INTT=%u fallbacks=%u",
-            g_fpga_ntt_calls, g_fpga_intt_calls, g_fpga_fallbacks);
+    LOG_INF("fpga calls: NTT=%u INTT=%u resident dot=%u fallbacks=%u",
+            g_fpga_ntt_calls, g_fpga_intt_calls, g_fpga_dot_calls, g_fpga_fallbacks);
 
     /* ---- compare ---- */
     LOG_INF("--- comparison ---");
@@ -138,8 +138,10 @@ static void test_thread(void *a, void *b, void *c)
     bad += cmp("ss_e",  run_sw.ss_e, run_hw.ss_e, SS_SZ);
     bad += cmp("ss_d",  run_sw.ss_d, run_hw.ss_d, SS_SZ);
 
-    if (bad == 0 && g_fpga_fallbacks == 0 &&
-        g_fpga_ntt_calls == 12 && g_fpga_intt_calls == 9) {
+    const bool fused = IS_ENABLED(CONFIG_WEARABLE_FPGA_FUSED_DEC);
+
+    if (bad == 0 && g_fpga_fallbacks == 0 && g_fpga_dot_calls == (fused ? 1 : 0) &&
+        g_fpga_ntt_calls == (fused ? 9 : 12) && g_fpga_intt_calls == (fused ? 8 : 9)) {
         LOG_INF("*** PASS: FPGA-assisted ML-KEM-768 is byte-exact ***");
     } else {
         LOG_ERR("*** FAIL: %d mismatches, %u fallbacks ***", bad, g_fpga_fallbacks);

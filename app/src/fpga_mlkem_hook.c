@@ -20,6 +20,7 @@ static atomic_t fpga_enabled;
 uint32_t g_fpga_ntt_calls;
 uint32_t g_fpga_intt_calls;
 uint32_t g_fpga_fallbacks;
+uint32_t g_fpga_dot_calls;
 
 static K_MUTEX_DEFINE(hk_lock);
 static uint16_t hk_in[NTT_N];
@@ -87,6 +88,25 @@ int fpga_mlkem_invntt(int16_t *r)
         LOG_WRN("FPGA INTT failed (%d), software fallback", ret);
     }
     fpga_clear(hk_in, sizeof(hk_in));
+    fpga_clear(hk_out, sizeof(hk_out));
+    k_mutex_unlock(&hk_lock);
+    return ret;
+}
+
+int fpga_mlkem_dot_inv(int16_t *r, const int16_t *a, const int16_t *b)
+{
+    k_mutex_lock(&hk_lock, K_FOREVER);
+    int ret = fpga_dot_inverse(a, b, hk_out);
+
+    if (ret == 0) {
+        // wolfSSL's pointwise R^-1 and inverse scaling by R cancel.
+        for (unsigned int i = 0; i < NTT_N; i++) {
+            r[i] = (int16_t)hk_out[i];
+        }
+        g_fpga_dot_calls++;
+    } else {
+        g_fpga_fallbacks++;
+    }
     fpga_clear(hk_out, sizeof(hk_out));
     k_mutex_unlock(&hk_lock);
     return ret;

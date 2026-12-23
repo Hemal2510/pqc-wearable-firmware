@@ -16,10 +16,12 @@ enum {
 static K_MUTEX_DEFINE(owner);
 static struct fpga_stats stats;
 static bool ready;
+static uint8_t slot_count;
 static uint8_t sequence;
 static uint8_t tx[FRAME_LOAD];
 static uint8_t rx[FRAME_READ];
 static uint16_t result[FPGA_NUM_COEFFS];
+static uint16_t canonical[FPGA_NUM_COEFFS];
 
 void fpga_clear(void *address, unsigned int length)
 {
@@ -132,6 +134,7 @@ int fpga_bridge_init(void)
         interrupt_manager_enable_fpga_done();
     }
     ready = ret == 0;
+    slot_count = ready ? info_rx[5] : 0;
     k_mutex_unlock(&owner);
     return ret;
 }
@@ -147,11 +150,11 @@ int fpga_bridge_set_frequency(uint32_t hz)
     return ret;
 }
 
-static int load(const uint16_t *in, bool ntt_domain)
+static int load(const uint16_t *in, bool ntt_domain, uint8_t slot)
 {
     tx[0] = CMD_LOAD;
     tx[1] = ++sequence;
-    tx[2] = ntt_domain ? 0x80 : 0;
+    tx[2] = slot | (ntt_domain ? 0x80 : 0);
     tx[3] = FPGA_NUM_COEFFS >> 8;
     tx[4] = FPGA_NUM_COEFFS & 0xff;
     for (unsigned int i = 0; i < FPGA_NUM_COEFFS; i++) {
@@ -161,14 +164,16 @@ static int load(const uint16_t *in, bool ntt_domain)
         tx[5 + 2 * i] = in[i] >> 8;
         tx[6 + 2 * i] = in[i];
     }
+    uint32_t begin = k_cycle_get_32();
     int ret = send_request(tx, FRAME_LOAD);
+    stats.upload_ns += elapsed_ns(begin);
 
     return ret ? ret : wait_status(sequence, STATUS_VALID);
 }
 
-static int run(enum fpga_transform op)
+static int run(uint8_t op, uint8_t dst, uint8_t lhs, uint8_t rhs)
 {
-    uint8_t request[8] = {CMD_RUN, ++sequence, op};
+    uint8_t request[8] = {CMD_RUN, ++sequence, op, dst, lhs, rhs};
     uint32_t begin = k_cycle_get_32();
     if (IS_ENABLED(CONFIG_WEARABLE_FPGA_DONE_IRQ)) {
         k_sem_reset(interrupt_manager_get_fpga_sem());
@@ -191,12 +196,15 @@ static int run(enum fpga_transform op)
     return ret;
 }
 
-static int read_result(void)
+static int read_result(uint8_t slot)
 {
     memset(tx, 0, FRAME_READ);
     tx[0] = CMD_READ;
     tx[1] = sequence;
+    tx[2] = slot;
+    uint32_t begin = k_cycle_get_32();
     int ret = bus(tx, rx, FRAME_READ);
+    stats.readback_ns += elapsed_ns(begin);
 
     if (ret) {
         return ret;
@@ -214,34 +222,11 @@ static int read_result(void)
     return 0;
 }
 
-int fpga_transform_poly(const uint16_t *in, uint16_t *out, enum fpga_transform op)
+/* Caller holds owner and has completed or abandoned its last request. */
+static int finish_exchange(int ret, uint16_t *out)
 {
-    if (!in || !out || op < FPGA_FORWARD || op > FPGA_ROUNDTRIP) {
-        return -EINVAL;
-    }
-    k_mutex_lock(&owner, K_FOREVER);
-    if (!ready) {
-        k_mutex_unlock(&owner);
-        return -ENODEV;
-    }
-
     uint32_t begin = k_cycle_get_32();
-    int ret = load(in, op == FPGA_INVERSE);
 
-    stats.upload_ns += elapsed_ns(begin);
-    if (!ret) {
-        ret = run(op == FPGA_ROUNDTRIP ? FPGA_FORWARD : op);
-    }
-    if (!ret && op == FPGA_ROUNDTRIP) {
-        ret = run(FPGA_INVERSE);
-    }
-    if (!ret) {
-        begin = k_cycle_get_32();
-        ret = read_result();
-        stats.readback_ns += elapsed_ns(begin);
-    }
-
-    begin = k_cycle_get_32();
     if (ret) {
         stats.recoveries++;
     }
@@ -263,8 +248,77 @@ int fpga_transform_poly(const uint16_t *in, uint16_t *out, enum fpga_transform o
     fpga_clear(tx, sizeof(tx));
     fpga_clear(rx, sizeof(rx));
     fpga_clear(result, sizeof(result));
+    fpga_clear(canonical, sizeof(canonical));
     k_mutex_unlock(&owner);
     return ret;
+}
+
+int fpga_transform_poly(const uint16_t *in, uint16_t *out, enum fpga_transform op)
+{
+    if (!in || !out || op < FPGA_FORWARD || op > FPGA_ROUNDTRIP) {
+        return -EINVAL;
+    }
+    k_mutex_lock(&owner, K_FOREVER);
+    if (!ready) {
+        k_mutex_unlock(&owner);
+        return -ENODEV;
+    }
+
+    int ret = load(in, op == FPGA_INVERSE, 0);
+    if (!ret) {
+        ret = run(op == FPGA_ROUNDTRIP ? FPGA_FORWARD : op, 0, 0, 0);
+    }
+    if (!ret && op == FPGA_ROUNDTRIP) {
+        ret = run(FPGA_INVERSE, 0, 0, 0);
+    }
+    if (!ret) {
+        ret = read_result(0);
+    }
+    return finish_exchange(ret, out);
+}
+
+static int load_signed(const int16_t *src, bool ntt_domain, uint8_t slot)
+{
+    for (unsigned int i = 0; i < FPGA_NUM_COEFFS; i++) {
+        int32_t residue = src[i] % 3329;
+        canonical[i] = (uint16_t)(residue + (residue < 0 ? 3329 : 0));
+    }
+    return load(canonical, ntt_domain, slot);
+}
+
+int fpga_dot_inverse(const int16_t *secret_ntt, const int16_t *coeffs, uint16_t *out)
+{
+    enum { INPUT_A = 0, INPUT_B = 1, ACC = 2, MULTIPLY = 3, ACCUMULATE = 5 };
+    int ret = 0;
+
+    if (!secret_ntt || !coeffs || !out) {
+        return -EINVAL;
+    }
+    k_mutex_lock(&owner, K_FOREVER);
+    if (!ready || slot_count != 4) {
+        k_mutex_unlock(&owner);
+        return -ENODEV;
+    }
+
+    for (unsigned int i = 0; i < 3 && !ret; i++) {
+        ret = load_signed(secret_ntt + i * FPGA_NUM_COEFFS, true, INPUT_A);
+        if (!ret) {
+            ret = load_signed(coeffs + i * FPGA_NUM_COEFFS, false, INPUT_B);
+        }
+        if (!ret) {
+            ret = run(FPGA_FORWARD, INPUT_B, INPUT_B, 0);
+        }
+        if (!ret) {
+            ret = run(i == 0 ? MULTIPLY : ACCUMULATE, ACC, INPUT_A, INPUT_B);
+        }
+    }
+    if (!ret) {
+        ret = run(FPGA_INVERSE, ACC, ACC, 0);
+    }
+    if (!ret) {
+        ret = read_result(ACC);
+    }
+    return finish_exchange(ret, out);
 }
 
 void fpga_stats_reset(void)

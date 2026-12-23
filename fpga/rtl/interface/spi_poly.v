@@ -11,7 +11,7 @@ module spi_poly #(
     output reg [9:0] ext_addr,
     output reg [15:0] ext_wdata,
     input wire [15:0] ext_rdata,
-    output reg start_pulse, start_inv_pulse, reset_pulse,
+    output reg start_pulse, start_inv_pulse, start_poly_pulse, reset_pulse,
     output reg [7:0] operation,
     output reg [1:0] dst, lhs, rhs,
     input wire busy_i, done_i,
@@ -42,15 +42,21 @@ module spi_poly #(
     reg [SLOTS-1:0] valid;
     // 0 = normal coefficients, 1 = FIPS 203 NTT representation
     reg [SLOTS-1:0] domain;
-    reg scrubbing, running, saw_busy, completed;
+    reg scrubbing, running, saw_busy, completed, result_domain;
     reg [9:0] scrub_addr;
     wire unavailable = scrubbing || running;
     wire [9:0] load_index = (count - 10'd6) >> 1;
     wire load_slot_ok = slot < SLOT_COUNT;
     wire run_slots_ok = slot < SLOT_COUNT && src_a < SLOT_COUNT && src_b < SLOT_COUNT;
-    wire run_allowed = run_slots_ok && slot == src_a && src_b == 0 &&
-        valid[src_a[1:0]] && ((op == 1 && !domain[src_a[1:0]]) ||
-                            (op == 2 && domain[src_a[1:0]]));
+    wire a_domain = domain[src_a[1:0]];
+    wire b_domain = domain[src_b[1:0]];
+    wire transform_ok = slot == src_a && src_b == 0 &&
+                        ((op == 1 && !a_domain) || (op == 2 && a_domain));
+    wire polynomial_ok = valid[src_b[1:0]] &&
+        ((op == 3 && a_domain && b_domain) || (op == 4 && a_domain == b_domain) ||
+         (op == 5 && a_domain && b_domain && valid[slot[1:0]] && domain[slot[1:0]]));
+    wire run_allowed = run_slots_ok && valid[src_a[1:0]] &&
+                       (transform_ok || polynomial_ok);
     assign done_irq = completed;
 
     function [15:0] crc_byte;
@@ -89,12 +95,12 @@ module spi_poly #(
             read_low <= 0; read_allowed <= 0; bad_data <= 0; blocked <= 0; load_domain <= 0;
             valid <= 0; domain <= 0;
             scrubbing <= 1; scrub_addr <= 0; running <= 0; saw_busy <= 0;
-            completed <= 0;
+            completed <= 0; result_domain <= 0;
             ext_we <= 0; ext_addr <= 0; ext_wdata <= 0;
-            start_pulse <= 0; start_inv_pulse <= 0; reset_pulse <= 0;
+            start_pulse <= 0; start_inv_pulse <= 0; start_poly_pulse <= 0; reset_pulse <= 0;
             operation <= 0; dst <= 0; lhs <= 0; rhs <= 0;
         end else begin
-            ext_we <= 0; start_pulse <= 0; start_inv_pulse <= 0; reset_pulse <= 0;
+            ext_we <= 0; start_pulse <= 0; start_inv_pulse <= 0; start_poly_pulse <= 0; reset_pulse <= 0;
             if (scrubbing) begin
                 ext_addr <= scrub_addr;
                 ext_wdata <= 0;
@@ -112,7 +118,7 @@ module spi_poly #(
                 status_request <= active_request;
                 error_code <= 0;
                 valid[dst] <= 1;
-                domain[dst] <= operation == 1;
+                domain[dst] <= result_domain;
             end
 
             if (!selected) begin
@@ -150,6 +156,8 @@ module spi_poly #(
                         running <= 1; saw_busy <= 0;
                         start_pulse <= op == 1;
                         start_inv_pulse <= op == 2;
+                        start_poly_pulse <= op >= 3;
+                        result_domain <= op == 1 || (op >= 3 && a_domain);
                     end
                 end
                 count <= 0; bits <= 0; cmd <= 0; request <= 0; tx <= 0;

@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from poly_reference import write_vectors
+
 FPGA = Path(__file__).resolve().parents[1]
 
 
@@ -23,6 +25,7 @@ def main():
     run([sys.executable, str(FPGA / "scripts/gen_golden_vectors.py"), str(build)], build)
     shutil.copyfile(FPGA / "tb/interface/controller_vectors_fips203.txt",
                     build / "controller_vectors.txt")
+    write_vectors(build / "resident_poly.txt")
     rtl = sorted((FPGA / "rtl").rglob("*.v"))
     benches = sorted((FPGA / "tb").rglob("tb_*.v"))
     if options.benches:

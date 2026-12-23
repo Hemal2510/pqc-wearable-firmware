@@ -43,6 +43,8 @@ target_compile_definitions(app PRIVATE
 )
 
 # Include directories
+target_compile_definitions_ifdef(CONFIG_WEARABLE_FPGA_FUSED_DEC app PRIVATE USE_FPGA_POLY_DOT)
+
 target_include_directories(app PRIVATE
     include
     ${CMAKE_CURRENT_SOURCE_DIR}

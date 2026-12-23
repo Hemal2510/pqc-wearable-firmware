@@ -11,6 +11,9 @@ module controller (
 
     input  wire                        start_i,       // forward NTT
     input  wire [1:0]                  start_slot,
+    input  wire                        start_poly_i,
+    input  wire [7:0]                  poly_op,
+    input  wire [1:0]                  poly_lhs, poly_rhs,
     input  wire                        start_inv_i,   // inverse NTT (+ scaling)
     output reg                         done_o,
     output wire                        busy_o,
@@ -54,7 +57,30 @@ module controller (
     localparam S_LATCH = 3'd3;
     localparam S_EXEC  = 3'd4;
     localparam S_DONE  = 3'd5;
-    reg [2:0] state_r;
+    localparam S_POLY_A     = 4'd6;
+    localparam S_POLY_B     = 4'd7;
+    localparam S_POLY_CALC  = 4'd8;
+    localparam S_POLY_STORE = 4'd9;
+    reg [3:0] state_r;
+    reg [1:0] lhs_slot, rhs_slot;
+    reg [7:0] active_op;
+    reg [6:0] pair;
+    reg [11:0] operand_a0, operand_a1, product0, product1;
+
+    wire poly_cycle = (state_r >= S_POLY_A) && (state_r <= S_POLY_STORE);
+    wire [1:0] pair_slot = state_r == S_POLY_A ? lhs_slot :
+                           state_r == S_POLY_B ? rhs_slot : active_slot;
+    wire [11:0] gamma, mul0, mul1, sum0, sum1, mac0, mac1;
+
+    gamma_rom factors (.pair_idx_i(pair), .gamma_o(gamma));
+    base_case_multiply pair_multiply (
+        .a0_i(operand_a0), .a1_i(operand_a1), .b0_i(ram_rdata_a[11:0]),
+        .b1_i(ram_rdata_b[11:0]), .gamma_i(gamma), .c0_o(mul0), .c1_o(mul1)
+    );
+    mod_add pair_add0 (.a(operand_a0), .b(ram_rdata_a[11:0]), .result(sum0));
+    mod_add pair_add1 (.a(operand_a1), .b(ram_rdata_b[11:0]), .result(sum1));
+    mod_add pair_mac0 (.a(product0), .b(ram_rdata_a[11:0]), .result(mac0));
+    mod_add pair_mac1 (.a(product1), .b(ram_rdata_b[11:0]), .result(mac1));
 
     assign busy_o = (state_r != S_IDLE) && (state_r != S_DONE);
 
@@ -80,12 +106,17 @@ module controller (
         .a_out(bf_a_out), .b_out(bf_b_out)
     );
 
-    wire internal_we_a = (state_r == S_EXEC);
-    wire internal_we_b = (state_r == S_EXEC) && !scale_r;
-    wire [15:0] internal_wdata_a = {4'd0, bf_a_out};
-    wire [15:0] internal_wdata_b = {4'd0, bf_b_out};
+    wire pair_store = state_r == S_POLY_STORE;
+    wire internal_we_a = (state_r == S_EXEC) || pair_store;
+    wire internal_we_b = ((state_r == S_EXEC) && !scale_r) || pair_store;
+    wire [15:0] internal_wdata_a = {4'd0, pair_store ? (active_op == 5 ? mac0 : product0) : bf_a_out};
+    wire [15:0] internal_wdata_b = {4'd0, pair_store ? (active_op == 5 ? mac1 : product1) : bf_b_out};
 
-    wire [9:0] ram_addr_a_mux = ext_access_allowed ? ext_addr : {active_slot, ram_addr_a_internal};
+    wire [9:0] compute_addr_a = poly_cycle ? {pair_slot, pair, 1'b0} :
+                                            {active_slot, ram_addr_a_internal};
+    wire [9:0] compute_addr_b = poly_cycle ? {pair_slot, pair, 1'b1} :
+                                            {active_slot, ram_addr_b_internal};
+    wire [9:0] ram_addr_a_mux = ext_access_allowed ? ext_addr : compute_addr_a;
     wire                   ram_we_a_mux    = ext_access_allowed ? ext_we     : internal_we_a;
     wire [15:0]            ram_wdata_a_mux = ext_access_allowed ? ext_wdata  : internal_wdata_a;
 
@@ -94,15 +125,17 @@ module controller (
     coeff_banked_ram ram_inst (
         .clk(clk),
         .addr_a(ram_addr_a_mux), .we_a(ram_we_a_mux), .wdata_a(ram_wdata_a_mux), .rdata_a(ram_rdata_a),
-        .addr_b({active_slot, ram_addr_b_internal}), .we_b(internal_we_b), .wdata_b(internal_wdata_b), .rdata_b(ram_rdata_b)
+        .addr_b(compute_addr_b), .we_b(internal_we_b), .wdata_b(internal_wdata_b), .rdata_b(ram_rdata_b)
     );
 
-    wire any_start = start_i | start_inv_i;
+    wire any_start = start_i | start_inv_i | start_poly_i;
 
     always @(posedge clk or posedge rst) begin
         if (rst) begin
             state_r      <= S_IDLE;
             active_slot  <= 0;
+            lhs_slot <= 0; rhs_slot <= 0; active_op <= 0; pair <= 0;
+            operand_a0 <= 0; operand_a1 <= 0; product0 <= 0; product1 <= 0;
             ag_start_r   <= 1'b0;
             ag_advance_r <= 1'b0;
             done_o       <= 1'b0;
@@ -118,13 +151,22 @@ module controller (
 
             case (state_r)
 
-                S_IDLE: begin
-                    done_o <= 1'b0;
+                S_IDLE, S_DONE: begin
+                    done_o <= state_r == S_DONE;
                     if (any_start) begin
+                        done_o      <= 0;
                         active_slot <= start_slot;
-                        inv_r      <= start_inv_i;
-                        ag_start_r <= 1'b1;
-                        state_r    <= S_WAIT;
+                        inv_r       <= start_inv_i;
+                        if (start_poly_i) begin
+                            lhs_slot  <= poly_lhs;
+                            rhs_slot  <= poly_rhs;
+                            active_op <= poly_op;
+                            pair      <= 0;
+                            state_r   <= S_POLY_A;
+                        end else begin
+                            ag_start_r <= 1;
+                            state_r    <= S_WAIT;
+                        end
                     end
                 end
 
@@ -170,14 +212,26 @@ module controller (
                     end
                 end
 
-                S_DONE: begin
-                    done_o <= 1'b1;
-                    if (any_start) begin
-                        done_o     <= 1'b0;          // FIX: clear DONE when a new run starts
-                        active_slot <= start_slot;
-                        inv_r      <= start_inv_i;
-                        ag_start_r <= 1'b1;
-                        state_r    <= S_WAIT;
+                S_POLY_A: state_r <= S_POLY_B;
+
+                S_POLY_B: begin
+                    operand_a0 <= ram_rdata_a[11:0];
+                    operand_a1 <= ram_rdata_b[11:0];
+                    state_r <= S_POLY_CALC;
+                end
+
+                S_POLY_CALC: begin
+                    product0 <= active_op == 4 ? sum0 : mul0;
+                    product1 <= active_op == 4 ? sum1 : mul1;
+                    state_r <= S_POLY_STORE;
+                end
+
+                S_POLY_STORE: begin
+                    if (pair == 127)
+                        state_r <= S_DONE;
+                    else begin
+                        pair <= pair + 1'b1;
+                        state_r <= S_POLY_A;
                     end
                 end
 
