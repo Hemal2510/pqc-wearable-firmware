@@ -1,31 +1,17 @@
 `include "params.vh"
 
-// ---------------------------------------------------------------------
-// ntt_top  (v5)
-//
-// Same as v4 plus:
-//   * soft reset: SPI command 0x0F resets the controller (busy/done/FSM)
-//     without power-cycling the board. The SPI slave itself is never held
-//     in reset by it, so the command always gets through.
-//
-// 1) Own power-on reset; the external `rst` pin is ignored (it is the
-//    board's active-LOW reset line, which idles HIGH).
-// 2) Diagnostic RGB LED on the OrangeCrab (active low outputs):
-//      - before any SPI activity: BLUE blinks slowly = "design is loaded
-//        and running, waiting for SPI"
-//      - afterwards three STICKY flags (until the FPGA is power cycled):
-//          RED   = chip select went low at least once
-//          GREEN = SCLK toggled while chip select was low
-//          BLUE  = MOSI was high while chip select was low
-//        White (all three) means all three signals reach the FPGA.
-// ---------------------------------------------------------------------
+// OrangeCrab top. Board clock is 48 MHz. The default image derives a
+// 12 MHz shared SPI/compute clock; the staged candidate can use 24 MHz.
+// The board reset asserts asynchronously and releases in the fabric domain.
 module ntt_top #(
     parameter integer GUARDED = 1,
     parameter integer POLY_SLOTS = 4,
+    parameter integer CLK_DIV_BIT = 1,
+    parameter integer PIPELINED = 0,
     parameter integer HB_BIT = 24      // heartbeat speed (24 = about 1.4 blinks per second)
 ) (
     input  wire clk48,
-    input  wire rst,        // NOT USED
+    input  wire rst,        // active low on OrangeCrab
 
     input  wire sclk,
     input  wire cs_n,
@@ -36,19 +22,27 @@ module ntt_top #(
     output wire rgb_led0_g,
     output wire rgb_led0_b,
 
-    output wire done_irq    // high while a finished result is waiting (use as an nRF interrupt)
+    output wire done_irq,   // high while a finished result is waiting
+    output wire busy_trace  // FPGA controller active, for a logic analyzer
 );
 
     reg [1:0] clkdiv = 2'd0;
     always @(posedge clk48) clkdiv <= clkdiv + 1'b1;
-    wire clk = clkdiv[1];
+    wire clk = clkdiv[CLK_DIV_BIT];
 
     reg [3:0] por_cnt = 4'd0;
     always @(posedge clk) begin
         if (por_cnt != 4'hF)
             por_cnt <= por_cnt + 1'b1;
     end
-    wire rst_int = (por_cnt != 4'hF);
+    (* async_reg = "true" *) reg [1:0] reset_release = 2'b11;
+    always @(posedge clk or negedge rst) begin
+        if (!rst)
+            reset_release <= 2'b11;
+        else
+            reset_release <= {reset_release[0], 1'b0};
+    end
+    wire rst_int = (por_cnt != 4'hF) || reset_release[1];
 
     wire                    ext_we;
     wire [9:0]               ext_addr;
@@ -73,10 +67,11 @@ module ntt_top #(
     end
     wire ctrl_rst = rst_int | (GUARDED ? soft_rst_pulse : soft_rst_r);
 
-    wire guarded_done;
+    wire guarded_done, miso_data;
+    assign miso = cs_n ? 1'bz : miso_data;
     generate if (GUARDED) begin : guarded_interface
         spi_poly #(.SLOTS(POLY_SLOTS)) spi_inst (
-            .clk(clk), .rst(rst_int), .sclk(sclk), .cs_n(cs_n), .mosi(mosi), .miso(miso),
+            .clk(clk), .rst(rst_int), .sclk(sclk), .cs_n(cs_n), .mosi(mosi), .miso(miso_data),
             .ext_we(ext_we), .ext_addr(ext_addr), .ext_wdata(ext_wdata), .ext_rdata(ext_rdata),
             .start_pulse(start_pulse), .start_inv_pulse(start_inv_pulse),
             .reset_pulse(soft_rst_pulse), .operation(poly_op), .dst(start_slot),
@@ -90,7 +85,7 @@ module ntt_top #(
         assign {start_poly, poly_op, poly_lhs, poly_rhs} = 0;
         spi_slave spi_inst (
         .clk(clk), .rst(rst_int),
-        .sclk(sclk), .cs_n(cs_n), .mosi(mosi), .miso(miso),
+        .sclk(sclk), .cs_n(cs_n), .mosi(mosi), .miso(miso_data),
         .ext_we(ext_we), .ext_addr(ext_addr[7:0]),
         .ext_wdata(ext_wdata), .ext_rdata(ext_rdata),
         .start_pulse(start_pulse), .start_inv_pulse(start_inv_pulse),
@@ -99,7 +94,7 @@ module ntt_top #(
         );
     end endgenerate
 
-    controller ctrl_inst (
+    controller #(.PIPELINED(PIPELINED)) ctrl_inst (
         .clk(clk), .rst(ctrl_rst),
         .start_i(start_pulse), .start_inv_i(start_inv_pulse), .start_slot(start_slot),
         .start_poly_i(start_poly), .poly_op(poly_op), .poly_lhs(poly_lhs), .poly_rhs(poly_rhs),
@@ -109,6 +104,7 @@ module ntt_top #(
     );
 
     assign done_irq = guarded_done;
+    assign busy_trace = busy_o;
 
     // ---------------- diagnostics ----------------
     reg [1:0] d_cs   = 2'b11;

@@ -1,10 +1,10 @@
 `timescale 1ns/1ps
-module tb_spi_poly;
+module tb_spi_poly #(parameter integer PIPELINED = 0, CLK_DIV_BIT = 1);
     `include "tb_common.vh"
     reg clk48 = 0;
     always #10.4167 clk48 = ~clk48;
     wire done_irq;
-    ntt_top dut (.clk48(clk48), .rst(1'b1), .sclk(sclk), .cs_n(cs_n),
+    ntt_top #(.PIPELINED(PIPELINED), .CLK_DIV_BIT(CLK_DIV_BIT)) dut (.clk48(clk48), .rst(1'b1), .sclk(sclk), .cs_n(cs_n),
                  .mosi(mosi), .miso(miso), .done_irq(done_irq));
 
     reg [15:0] source [0:255];
@@ -120,12 +120,12 @@ module tb_spi_poly;
         status(4, 0);
         run(1);
         status(2, 0);
-        #200000;
+        #320000;
         status(5, 0);
         readback(0);
         run(2);
         if (done_irq !== 0) $fatal(1, "stale DONE level");
-        #250000;
+        #400000;
         status(5, 0);
         readback(1);
         run(2);

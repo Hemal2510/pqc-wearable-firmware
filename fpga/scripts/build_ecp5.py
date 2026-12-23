@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "build-fpga")
+    parser.add_argument("--fabric-mhz", type=int, choices=(12, 24), default=12)
+    parser.add_argument("--pipeline", action="store_true")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--synth-only", action="store_true")
     options = parser.parse_args()
@@ -25,6 +27,8 @@ def main():
         shutil.copyfile(source, staged)
     inputs = " ".join(source.relative_to(ROOT / "fpga").as_posix() for source in sources)
     script.write_text(f'read_verilog -I rtl {inputs}\n'
+                      f'chparam -set CLK_DIV_BIT {1 if options.fabric_mhz == 12 else 0} '
+                      f'-set PIPELINED {int(options.pipeline)} ntt_top\n'
                       'synth_ecp5 -top ntt_top -json ntt_top.json\n')
     versions = {}
     for tool, flag in (("yosys", "-V"), ("nextpnr-ecp5", "--version"), ("ecppack", "--version")):
@@ -37,7 +41,7 @@ def main():
         return
     constraints = ROOT / "fpga/tests/orangecrab-ntt-top/ntt_top_diag.pcf"
     subprocess.run(["nextpnr-ecp5", "--25k", "--package", "CSFBGA285", "--speed", "6",
-                    "--json", "ntt_top.json", "--lpf", constraints, "--freq", "12",
+                    "--json", "ntt_top.json", "--lpf", constraints, "--freq", str(options.fabric_mhz),
                     "--router", "router2", "--seed", str(options.seed), "--log", "nextpnr.log",
                     "--report", "timing.json", "--textcfg", "ntt_top.config"],
                    cwd=output, check=True)

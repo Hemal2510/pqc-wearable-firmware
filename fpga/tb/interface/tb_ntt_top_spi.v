@@ -1,11 +1,11 @@
 `timescale 1ns/1ps
-module tb_ntt_top_spi;
+module tb_ntt_top_spi #(parameter integer PIPELINED = 0, CLK_DIV_BIT = 1);
     reg clk48 = 0;
     always #10.4167 clk48 = ~clk48;
 
     reg sclk = 0, cs_n = 1, mosi = 0;
     wire miso, done_irq;
-    ntt_top #(.GUARDED(0)) dut (.clk48(clk48), .rst(1'b1), .sclk(sclk), .cs_n(cs_n),
+    ntt_top #(.GUARDED(0), .PIPELINED(PIPELINED), .CLK_DIV_BIT(CLK_DIV_BIT)) dut (.clk48(clk48), .rst(1'b1), .sclk(sclk), .cs_n(cs_n),
                  .mosi(mosi), .miso(miso), .done_irq(done_irq));
 
     reg [15:0] input_poly [0:255];

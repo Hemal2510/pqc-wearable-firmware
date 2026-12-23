@@ -84,3 +84,5 @@ app/server/server_state.json
 
 backup_before_v4/
 fpga/tests/orangecrab-ntt-top/yosys.log
+
+__pycache__/

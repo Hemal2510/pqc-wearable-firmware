@@ -1,10 +1,10 @@
 `timescale 1ns/1ps
-module tb_resident_poly;
+module tb_resident_poly #(parameter integer PIPELINED = 0, CLK_DIV_BIT = 1);
     `include "tb_common.vh"
     reg clk48 = 0;
     always #10.4167 clk48 = ~clk48;
     wire done_irq;
-    ntt_top dut (.clk48(clk48), .rst(1'b1), .sclk(sclk), .cs_n(cs_n),
+    ntt_top #(.PIPELINED(PIPELINED), .CLK_DIV_BIT(CLK_DIV_BIT)) dut (.clk48(clk48), .rst(1'b1), .sclk(sclk), .cs_n(cs_n),
                  .mosi(mosi), .miso(miso), .done_irq(done_irq));
 
     reg [15:0] a [0:255], b [0:255], sum [0:255], three_products [0:255];
@@ -117,10 +117,10 @@ module tb_resident_poly;
         execute(1, 0, 0, 0);
         begin_read(0, 4);
         if (rxb[3] !== 0) $fatal(1, "busy read was accepted");
-        #200000;
+        #320000;
         status(5, 0, 15);
         execute(1, 1, 1, 0);
-        #200000;
+        #320000;
         status(5, 0, 15);
         execute(4, 2, 0, 3);
         status(4, 4, 15);
@@ -133,7 +133,7 @@ module tb_resident_poly;
             status(5, 0, 15);
         end
         execute(2, 2, 2, 0);
-        #250000;
+        #400000;
         status(5, 0, 15);
         check_read(2, 1);
         check_read(3, 0);

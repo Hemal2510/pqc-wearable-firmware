@@ -18,6 +18,8 @@ def run(args, build):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=FPGA.parent / "build-rtl")
+    parser.add_argument("--pipeline", action="store_true")
+    parser.add_argument("--fabric-mhz", type=int, choices=(12, 24), default=12)
     parser.add_argument("benches", nargs="*", help="Optional testbench file stems")
     options = parser.parse_args()
     build = options.build.resolve()
@@ -36,8 +38,12 @@ def main():
         module = re.search(r"(?m)^module\s+(\w+)", bench.read_text()).group(1)
         output = build / (bench.stem + ".vvp")
         print(f"Running {bench.stem}", flush=True)
+        params = []
+        if bench.stem in {"tb_spi_poly", "tb_resident_poly", "tb_ntt_top_spi"}:
+            params = [f"-P{module}.PIPELINED={int(options.pipeline)}",
+                      f"-P{module}.CLK_DIV_BIT={1 if options.fabric_mhz == 12 else 0}"]
         run(["iverilog", "-g2012", "-I", FPGA / "rtl", "-I", bench.parent,
-             "-s", module, "-o", output, bench, *rtl], build)
+             "-s", module, *params, "-o", output, bench, *rtl], build)
         run(["vvp", output], build)
 
 

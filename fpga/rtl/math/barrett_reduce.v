@@ -1,22 +1,10 @@
 `include "params.vh"
 
-// ---------------------------------------------------------------------
-// barrett_reduce
-// ---------------------------------------------------------------------
-// Computes r = x mod Q using Barrett reduction (no hardware divider).
-//
-// Algorithm:
-//   m = floor(2^K / Q)              -- precomputed constant, fixed for Q=3329
-//   t = (x * m) >> K                -- quotient estimate
-//   r = x - t*Q                     -- remainder estimate
-//   if (r >= Q) r = r - Q           -- correction pass 1
-//   if (r >= Q) r = r - Q           -- correction pass 2
-//
-// Purely combinational: no clock, output settles after propagation delay.
-// This is the starting implementation; pipelining can be added later if
-// timing closure at higher clock frequencies requires it.
-// ---------------------------------------------------------------------
-
+// Barrett reduction for every unsigned 24-bit input. Since
+// 2^24 = 5039 * 3329 + 2385, the approximate quotient is never greater
+// than the exact quotient and is at most one below it. The resulting
+// remainder is in [0, 2*q), so its low 13 bits are exact and one
+// conditional subtraction suffices.
 module barrett_reduce (
     input  wire [`PROD_WIDTH-1:0]  x,
     output wire [`COEFF_WIDTH-1:0] r
@@ -29,12 +17,10 @@ module barrett_reduce (
     wire [36:0] xm_full = x * M;
     wire [12:0] t        = xm_full[36:K];
 
-    wire [24:0] tQ = t * `Q;
-    wire [24:0] r0 = x - tQ;
+    wire [12:0] tQ_low = t * `Q;
+    wire [12:0] candidate = x[12:0] - tQ_low;
+    wire [12:0] canonical = candidate >= `Q ? candidate - `Q : candidate;
 
-    wire [24:0] r1 = (r0 >= `Q) ? (r0 - `Q) : r0;
-    wire [24:0] r2 = (r1 >= `Q) ? (r1 - `Q) : r1;
-
-    assign r = r2[`COEFF_WIDTH-1:0];
+    assign r = canonical[`COEFF_WIDTH-1:0];
 
 endmodule

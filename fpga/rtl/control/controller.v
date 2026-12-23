@@ -5,7 +5,7 @@
 //  * busy_o output
 //  * start_inv_i runs the inverse NTT (FIPS 203 Alg. 10) followed by a pass that
 //    multiplies every coefficient by 128^-1 mod q = 3303
-module controller (
+module controller #(parameter integer PIPELINED = 0) (
     input  wire                        clk,
     input  wire                        rst,
 
@@ -61,22 +61,36 @@ module controller (
     localparam S_POLY_B     = 4'd7;
     localparam S_POLY_CALC  = 4'd8;
     localparam S_POLY_STORE = 4'd9;
+    localparam S_WRITE       = 4'd10;
+    localparam S_POLY_REDUCE = 4'd11;
+    localparam S_POLY_GAMMA  = 4'd12;
+    localparam S_POLY_FINAL  = 4'd13;
     reg [3:0] state_r;
     reg [1:0] lhs_slot, rhs_slot;
     reg [7:0] active_op;
     reg [6:0] pair;
     reg [11:0] operand_a0, operand_a1, product0, product1;
 
-    wire poly_cycle = (state_r >= S_POLY_A) && (state_r <= S_POLY_STORE);
+    wire poly_cycle = ((state_r >= S_POLY_A) && (state_r <= S_POLY_STORE)) ||
+                      (state_r >= S_POLY_REDUCE);
     wire [1:0] pair_slot = state_r == S_POLY_A ? lhs_slot :
                            state_r == S_POLY_B ? rhs_slot : active_slot;
     wire [11:0] gamma, mul0, mul1, sum0, sum1, mac0, mac1;
 
     gamma_rom factors (.pair_idx_i(pair), .gamma_o(gamma));
-    base_case_multiply pair_multiply (
-        .a0_i(operand_a0), .a1_i(operand_a1), .b0_i(ram_rdata_a[11:0]),
-        .b1_i(ram_rdata_b[11:0]), .gamma_i(gamma), .c0_o(mul0), .c1_o(mul1)
-    );
+    generate if (PIPELINED) begin : staged_base_case
+        base_case_staged pair_multiply (
+            .clk(clk), .rst(rst), .capture(state_r == S_POLY_CALC),
+            .reduce_terms(state_r == S_POLY_REDUCE), .capture_gamma(state_r == S_POLY_GAMMA),
+            .a0(operand_a0), .a1(operand_a1), .b0(ram_rdata_a[11:0]),
+            .b1(ram_rdata_b[11:0]), .gamma(gamma), .c0(mul0), .c1(mul1)
+        );
+    end else begin : simple_base_case
+        base_case_multiply pair_multiply (
+            .a0_i(operand_a0), .a1_i(operand_a1), .b0_i(ram_rdata_a[11:0]),
+            .b1_i(ram_rdata_b[11:0]), .gamma_i(gamma), .c0_o(mul0), .c1_o(mul1)
+        );
+    end endgenerate
     mod_add pair_add0 (.a(operand_a0), .b(ram_rdata_a[11:0]), .result(sum0));
     mod_add pair_add1 (.a(operand_a1), .b(ram_rdata_b[11:0]), .result(sum1));
     mod_add pair_mac0 (.a(product0), .b(ram_rdata_a[11:0]), .result(mac0));
@@ -101,14 +115,23 @@ module controller (
     wire                    bf_inv  = scale_r ? 1'b0  : inv_r;
 
     wire [`COEFF_WIDTH-1:0] bf_a_out, bf_b_out;
-    butterfly bf_inst (
-        .a(bf_a_in), .b(ram_rdata_b[`COEFF_WIDTH-1:0]), .w(bf_w_in), .inv(bf_inv),
-        .a_out(bf_a_out), .b_out(bf_b_out)
-    );
+    generate if (PIPELINED) begin : staged_butterfly
+        butterfly_staged bf_inst (
+            .clk(clk), .rst(rst), .capture(state_r == S_EXEC),
+            .a(bf_a_in), .b(ram_rdata_b[11:0]), .w(bf_w_in), .inv(bf_inv),
+            .a_out(bf_a_out), .b_out(bf_b_out)
+        );
+    end else begin : simple_butterfly
+        butterfly bf_inst (
+            .a(bf_a_in), .b(ram_rdata_b[11:0]), .w(bf_w_in), .inv(bf_inv),
+            .a_out(bf_a_out), .b_out(bf_b_out)
+        );
+    end endgenerate
 
     wire pair_store = state_r == S_POLY_STORE;
-    wire internal_we_a = (state_r == S_EXEC) || pair_store;
-    wire internal_we_b = ((state_r == S_EXEC) && !scale_r) || pair_store;
+    wire butterfly_store = state_r == (PIPELINED ? S_WRITE : S_EXEC);
+    wire internal_we_a = butterfly_store || pair_store;
+    wire internal_we_b = (butterfly_store && !scale_r) || pair_store;
     wire [15:0] internal_wdata_a = {4'd0, pair_store ? (active_op == 5 ? mac0 : product0) : bf_a_out};
     wire [15:0] internal_wdata_b = {4'd0, pair_store ? (active_op == 5 ? mac1 : product1) : bf_b_out};
 
@@ -197,8 +220,10 @@ module controller (
                     end
                 end
 
-                S_EXEC: begin
-                    if (scale_r) begin
+                S_EXEC, S_WRITE: begin
+                    if (PIPELINED && state_r == S_EXEC) begin
+                        state_r <= S_WRITE;
+                    end else if (scale_r) begin
                         if (scale_idx_r == 8'd255) begin
                             scale_r <= 1'b0;
                             state_r <= S_DONE;
@@ -221,8 +246,21 @@ module controller (
                 end
 
                 S_POLY_CALC: begin
-                    product0 <= active_op == 4 ? sum0 : mul0;
-                    product1 <= active_op == 4 ? sum1 : mul1;
+                    if (PIPELINED && active_op != 4) begin
+                        state_r <= S_POLY_REDUCE;
+                    end else begin
+                        product0 <= active_op == 4 ? sum0 : mul0;
+                        product1 <= active_op == 4 ? sum1 : mul1;
+                        state_r <= S_POLY_STORE;
+                    end
+                end
+
+                S_POLY_REDUCE: state_r <= S_POLY_GAMMA;
+                S_POLY_GAMMA: state_r <= S_POLY_FINAL;
+
+                S_POLY_FINAL: begin
+                    product0 <= mul0;
+                    product1 <= mul1;
                     state_r <= S_POLY_STORE;
                 end
 
