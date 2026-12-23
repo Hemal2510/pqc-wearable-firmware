@@ -29,7 +29,7 @@ execute_process(
     WORKING_DIRECTORY "${hook_stage}"
     COMMAND_ERROR_IS_FATAL ANY
 )
-file(STRINGS "${hook_output}" hook_sites REGEX "g_fpga_ntt_enable && fpga_mlkem_")
+file(STRINGS "${hook_output}" hook_sites REGEX "fpga_mlkem_enabled[(][)] && fpga_mlkem_")
 list(LENGTH hook_sites hook_site_count)
 if(NOT hook_site_count EQUAL 2)
     message(FATAL_ERROR "Expected both FPGA hook sites in the staged wolfSSL source")

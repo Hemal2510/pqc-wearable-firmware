@@ -130,7 +130,7 @@ module ntt_core (
     // learned from controller.v: registering this shifts it a cycle
     // late and writes the wrong address/data.
     wire ram_c_we_a = ext_we_c || (state_r == S_EXEC);
-    wire ram_c_we_b = ext_we_c || (state_r == S_EXEC);
+    wire ram_c_we_b = (state_r == S_EXEC);
     wire [15:0] ram_c_wdata_a = ext_active ? ext_wdata_i : {4'b0, c0};
     wire [15:0] ram_c_wdata_b = ext_active ? ext_wdata_i : {4'b0, c1};
 

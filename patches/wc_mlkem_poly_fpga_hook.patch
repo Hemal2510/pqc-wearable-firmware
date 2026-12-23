@@ -7,13 +7,13 @@ index aa3d7835d..0845a3edb 100644
   * @param  [in, out]  r  Polynomial to transform.
   */
 +#ifdef USE_FPGA_NTT
-+extern int g_fpga_ntt_enable;
++extern int fpga_mlkem_enabled(void);
 +extern int fpga_mlkem_ntt(sword16* r);
 +#endif
  static void mlkem_ntt(sword16* r)
  {
 +#ifdef USE_FPGA_NTT
-+    if (g_fpga_ntt_enable && fpga_mlkem_ntt(r) == 0) {
++    if (fpga_mlkem_enabled() && fpga_mlkem_ntt(r) == 0) {
 +        return;
 +    }
 +#endif
@@ -25,13 +25,13 @@ index aa3d7835d..0845a3edb 100644
   * @param  [in, out]  r  Polynomial to transform.
   */
 +#ifdef USE_FPGA_NTT
-+extern int g_fpga_ntt_enable;
++extern int fpga_mlkem_enabled(void);
 +extern int fpga_mlkem_invntt(sword16* r);
 +#endif
  static void mlkem_invntt(sword16* r)
  {
 +#ifdef USE_FPGA_NTT
-+    if (g_fpga_ntt_enable && fpga_mlkem_invntt(r) == 0) {
++    if (fpga_mlkem_enabled() && fpga_mlkem_invntt(r) == 0) {
 +        return;
 +    }
 +#endif

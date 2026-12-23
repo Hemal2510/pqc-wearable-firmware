@@ -1,4 +1,4 @@
-﻿#ifdef MLKEM_FPGA_TEST
+#ifdef MLKEM_FPGA_TEST
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <string.h>
@@ -6,6 +6,8 @@
 #include <wolfssl/wolfcrypt/wc_mlkem.h>
 
 #include "ntt_accelerator.h"
+#include "fpga_bridge.h"
+#include "fpga_mlkem_hook.h"
 
 LOG_MODULE_REGISTER(mlkem_fpga_test, LOG_LEVEL_INF);
 
@@ -21,9 +23,12 @@ LOG_MODULE_REGISTER(mlkem_fpga_test, LOG_LEVEL_INF);
 #define SEED_SZ 64
 #define MSG_SZ  32
 
-extern int      g_fpga_ntt_enable;
-extern uint32_t g_fpga_ntt_calls, g_fpga_intt_calls, g_fpga_fallbacks;
-extern void     fpga_mlkem_set_enabled(int on);
+static K_SEM_DEFINE(fpga_diagnostics_ready, 0, 1);
+
+void mlkem_fpga_test_start(void)
+{
+    k_sem_give(&fpga_diagnostics_ready);
+}
 
 typedef struct {
     uint8_t  pk[PK_SZ];
@@ -88,6 +93,7 @@ static void test_thread(void *a, void *b, void *c)
     int bad = 0;
 
     ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
+    k_sem_take(&fpga_diagnostics_ready, K_FOREVER);
 
     for (int i = 0; i < SEED_SZ; i++) { seed[i] = (uint8_t)i; }
     for (int i = 0; i < MSG_SZ;  i++) { msg[i]  = (uint8_t)(0xA0 + i); }
@@ -111,7 +117,12 @@ static void test_thread(void *a, void *b, void *c)
     g_fpga_ntt_calls = g_fpga_intt_calls = g_fpga_fallbacks = 0;
     fpga_mlkem_set_enabled(1);
     LOG_INF("FPGA run (slow, SPI is still 250 kHz)...");
-    if (do_run(&run_hw)) { fpga_mlkem_set_enabled(0); return; }
+    if (do_run(&run_hw)) {
+        fpga_mlkem_set_enabled(0);
+        fpga_clear(&run_sw, sizeof(run_sw));
+        fpga_clear(&run_hw, sizeof(run_hw));
+        return;
+    }
     fpga_mlkem_set_enabled(0);
     LOG_INF("fpga: keygen %u ms, encaps %u ms, decaps %u ms",
             run_hw.t_key, run_hw.t_enc, run_hw.t_dec);
@@ -127,13 +138,16 @@ static void test_thread(void *a, void *b, void *c)
     bad += cmp("ss_e",  run_sw.ss_e, run_hw.ss_e, SS_SZ);
     bad += cmp("ss_d",  run_sw.ss_d, run_hw.ss_d, SS_SZ);
 
-    if (bad == 0 && g_fpga_fallbacks == 0) {
+    if (bad == 0 && g_fpga_fallbacks == 0 &&
+        g_fpga_ntt_calls == 12 && g_fpga_intt_calls == 9) {
         LOG_INF("*** PASS: FPGA-assisted ML-KEM-768 is byte-exact ***");
     } else {
         LOG_ERR("*** FAIL: %d mismatches, %u fallbacks ***", bad, g_fpga_fallbacks);
     }
+    fpga_clear(&run_sw, sizeof(run_sw));
+    fpga_clear(&run_hw, sizeof(run_hw));
 }
 
 K_THREAD_DEFINE(mlkem_fpga_test_tid, 32768, test_thread,
-                NULL, NULL, NULL, 10, 0, 3000);
+                NULL, NULL, NULL, 10, 0, 0);
 #endif /* MLKEM_FPGA_TEST */

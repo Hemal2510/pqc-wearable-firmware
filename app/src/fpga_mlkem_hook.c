@@ -5,6 +5,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <stdint.h>
+#include <zephyr/sys/atomic.h>
+#include "fpga_mlkem_hook.h"
 
 #include "ntt_accelerator.h"
 #include "fpga_bridge.h"
@@ -14,7 +16,7 @@ LOG_MODULE_REGISTER(fpga_mlkem_hook, LOG_LEVEL_INF);
 #define HK_Q     3329
 #define HK_MONT  2285
 
-int      g_fpga_ntt_enable;
+static atomic_t fpga_enabled;
 uint32_t g_fpga_ntt_calls;
 uint32_t g_fpga_intt_calls;
 uint32_t g_fpga_fallbacks;
@@ -25,12 +27,16 @@ static uint16_t hk_out[NTT_N];
 
 void fpga_mlkem_set_enabled(int on)
 {
-    g_fpga_ntt_enable = on;
+    atomic_set(&fpga_enabled, on != 0);
 }
 
-static int run_fpga(const int16_t *r, int inverse)
+int fpga_mlkem_enabled(void)
 {
-    int ret;
+    return atomic_get(&fpga_enabled) != 0;
+}
+
+static int run_fpga(const int16_t *r, bool inverse)
+{
 
     for (int i = 0; i < NTT_N; i++) {
         int32_t v = (int32_t)r[i] % HK_Q;
@@ -40,24 +46,7 @@ static int run_fpga(const int16_t *r, int inverse)
         hk_in[i] = (uint16_t)v;
     }
 
-    ret = fpga_write_poly(hk_in);
-    if (ret < 0) { return ret; }
-
-    ret = inverse ? fpga_start_inv() : fpga_start();
-    if (ret < 0) { return ret; }
-
-    ret = fpga_wait_done(100);
-    if (ret < 0) { return ret; }
-
-    ret = fpga_read_poly(hk_out);
-    if (ret < 0) { return ret; }
-
-    for (int i = 0; i < NTT_N; i++) {
-        if (hk_out[i] >= HK_Q) {
-            return -1;
-        }
-    }
-    return 0;
+    return fpga_transform_poly(hk_in, hk_out, inverse ? FPGA_INVERSE : FPGA_FORWARD);
 }
 
 /* Return 0 = r replaced with result, non-zero = r untouched, use software */
@@ -76,6 +65,8 @@ int fpga_mlkem_ntt(int16_t *r)
         g_fpga_fallbacks++;
         LOG_WRN("FPGA NTT failed (%d), software fallback", ret);
     }
+    fpga_clear(hk_in, sizeof(hk_in));
+    fpga_clear(hk_out, sizeof(hk_out));
     k_mutex_unlock(&hk_lock);
     return ret;
 }
@@ -95,6 +86,8 @@ int fpga_mlkem_invntt(int16_t *r)
         g_fpga_fallbacks++;
         LOG_WRN("FPGA INTT failed (%d), software fallback", ret);
     }
+    fpga_clear(hk_in, sizeof(hk_in));
+    fpga_clear(hk_out, sizeof(hk_out));
     k_mutex_unlock(&hk_lock);
     return ret;
 }

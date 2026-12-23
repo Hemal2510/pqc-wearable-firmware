@@ -17,7 +17,7 @@ int  ntt_compute(const uint16_t *poly_in, uint16_t *poly_out);
 
 /* Forward NTT then inverse NTT, both inside the FPGA: the data is loaded once, never
  * leaves the FPGA in between, and is read back once. The result must equal the input.
- * Needs the v4 bitstream (inverse command and the DONE-flag fix). */
+ * Requires the versioned SPI protocol. */
 int  ntt_roundtrip(const uint16_t *poly_in, uint16_t *poly_out);
 
 /* The same NTT in software, straight from FIPS 203 Algorithm 9.

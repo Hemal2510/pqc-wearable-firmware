@@ -1,128 +1,22 @@
-#include <zephyr/kernel.h>
-#include <zephyr/logging/log.h>
-#include <string.h>
 #include <stdbool.h>
+#include <string.h>
 
 #include "ntt_accelerator.h"
 #include "fpga_bridge.h"
 
-LOG_MODULE_REGISTER(ntt_accelerator, LOG_LEVEL_INF);
-
-/*
- * The FPGA's controller sets its DONE flag when an NTT finishes but never
- * clears it when the next one starts, so on every run after the first the
- * flag is already set. In that case we cannot poll; we wait a fixed time
- * that is far longer than one NTT takes (about 0.2 ms).
- */
-#define NTT_STALE_DONE_WAIT_US  2000
-
-/* ---- Init ------------------------------------------------------------- */
 int ntt_accelerator_init(void)
 {
-    int ret;
-
-    LOG_INF("Initializing NTT Accelerator...");
-
-    ret = fpga_bridge_init();
-    if (ret < 0)
-    {
-        LOG_ERR("FPGA bridge init failed (%d)", ret);
-        return ret;
-    }
-
-    LOG_INF("NTT Accelerator ready");
-
-    return 0;
+    return fpga_bridge_init();
 }
 
-/* ---- NTT on the FPGA ----------------------------------------------------- */
 int ntt_compute(const uint16_t *poly_in, uint16_t *poly_out)
 {
-    uint8_t st = 0;
-    int ret;
-
-    ret = fpga_read_status(&st);
-    if (ret < 0)
-    {
-        return ret;
-    }
-
-    bool stale_done = (st & FPGA_STATUS_DONE) != 0;
-
-    ret = fpga_write_poly(poly_in);
-    if (ret < 0)
-    {
-        LOG_ERR("Failed to load polynomial into FPGA");
-        return ret;
-    }
-
-    ret = fpga_start();
-    if (ret < 0)
-    {
-        LOG_ERR("Failed to start FPGA NTT");
-        return ret;
-    }
-
-    if (stale_done)
-    {
-        k_busy_wait(NTT_STALE_DONE_WAIT_US);
-    }
-    else
-    {
-        ret = fpga_wait_done(100);
-        if (ret < 0)
-        {
-            LOG_ERR("FPGA NTT did not finish");
-            return ret;
-        }
-    }
-
-    ret = fpga_read_poly(poly_out);
-    if (ret < 0)
-    {
-        LOG_ERR("Failed to read NTT result from FPGA");
-        return ret;
-    }
-
-    return 0;
+    return fpga_transform_poly(poly_in, poly_out, FPGA_FORWARD);
 }
 
-/* ---- forward + inverse inside the FPGA ----------------------------------------- */
 int ntt_roundtrip(const uint16_t *poly_in, uint16_t *poly_out)
 {
-    int ret = fpga_write_poly(poly_in);
-    if (ret < 0)
-    {
-        return ret;
-    }
-
-    ret = fpga_start();
-    if (ret < 0)
-    {
-        return ret;
-    }
-
-    ret = fpga_wait_done(100);
-    if (ret < 0)
-    {
-        LOG_ERR("forward NTT did not finish");
-        return ret;
-    }
-
-    ret = fpga_start_inv();
-    if (ret < 0)
-    {
-        return ret;
-    }
-
-    ret = fpga_wait_done(100);
-    if (ret < 0)
-    {
-        LOG_ERR("inverse NTT did not finish");
-        return ret;
-    }
-
-    return fpga_read_poly(poly_out);
+    return fpga_transform_poly(poly_in, poly_out, FPGA_ROUNDTRIP);
 }
 
 /* ---- Software reference: FIPS 203, Algorithm 9 ------------------------------ */

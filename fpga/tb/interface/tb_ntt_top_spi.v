@@ -5,7 +5,7 @@ module tb_ntt_top_spi;
 
     reg sclk = 0, cs_n = 1, mosi = 0;
     wire miso, done_irq;
-    ntt_top dut (.clk48(clk48), .rst(1'b1), .sclk(sclk), .cs_n(cs_n),
+    ntt_top #(.GUARDED(0)) dut (.clk48(clk48), .rst(1'b1), .sclk(sclk), .cs_n(cs_n),
                  .mosi(mosi), .miso(miso), .done_irq(done_irq));
 
     reg [15:0] input_poly [0:255];

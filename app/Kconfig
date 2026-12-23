@@ -1,0 +1,15 @@
+mainmenu "PQC Wearable FPGA Firmware"
+
+source "Kconfig.zephyr"
+
+config WEARABLE_FPGA_BENCH
+    bool "Boot into the FPGA diagnostics and ML-KEM benchmark"
+    default y
+
+config WEARABLE_FPGA_OFFLOAD
+    bool "Enable FPGA ML-KEM offload in the wearable application"
+    depends on !WEARABLE_FPGA_BENCH
+
+config WEARABLE_FPGA_RATE_SWEEP
+    bool "Run the FPGA diagnostic frequency sweep before the KEM benchmark"
+    depends on WEARABLE_FPGA_BENCH

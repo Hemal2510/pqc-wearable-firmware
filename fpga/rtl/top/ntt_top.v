@@ -20,6 +20,7 @@
 //        White (all three) means all three signals reach the FPGA.
 // ---------------------------------------------------------------------
 module ntt_top #(
+    parameter integer GUARDED = 1,
     parameter integer HB_BIT = 24      // heartbeat speed (24 = about 1.4 blinks per second)
 ) (
     input  wire clk48,
@@ -66,9 +67,22 @@ module ntt_top #(
         else if (soft_cnt != 4'd0) soft_cnt <= soft_cnt - 1'b1;
         soft_rst_r <= (soft_cnt != 4'd0);
     end
-    wire ctrl_rst = rst_int | soft_rst_r;
+    wire ctrl_rst = rst_int | (GUARDED ? soft_rst_pulse : soft_rst_r);
 
-    spi_slave spi_inst (
+    wire guarded_done;
+    generate if (GUARDED) begin : guarded_interface
+        wire [9:0] guarded_addr;
+        assign ext_addr = guarded_addr[7:0];
+        spi_poly spi_inst (
+            .clk(clk), .rst(rst_int), .sclk(sclk), .cs_n(cs_n), .mosi(mosi), .miso(miso),
+            .ext_we(ext_we), .ext_addr(guarded_addr), .ext_wdata(ext_wdata), .ext_rdata(ext_rdata),
+            .start_pulse(start_pulse), .start_inv_pulse(start_inv_pulse),
+            .reset_pulse(soft_rst_pulse), .operation(), .dst(), .lhs(), .rhs(),
+            .busy_i(busy_o), .done_i(done_o), .done_irq(guarded_done)
+        );
+    end else begin : legacy_interface
+        assign guarded_done = done_o;
+        spi_slave spi_inst (
         .clk(clk), .rst(rst_int),
         .sclk(sclk), .cs_n(cs_n), .mosi(mosi), .miso(miso),
         .ext_we(ext_we), .ext_addr(ext_addr),
@@ -76,7 +90,8 @@ module ntt_top #(
         .start_pulse(start_pulse), .start_inv_pulse(start_inv_pulse),
         .soft_rst_pulse(soft_rst_pulse),
         .busy_i(busy_o), .done_i(done_o)
-    );
+        );
+    end endgenerate
 
     controller ctrl_inst (
         .clk(clk), .rst(ctrl_rst),
@@ -86,7 +101,7 @@ module ntt_top #(
         .ext_wdata(ext_wdata), .ext_rdata(ext_rdata)
     );
 
-    assign done_irq = done_o;
+    assign done_irq = guarded_done;
 
     // ---------------- diagnostics ----------------
     reg [1:0] d_cs   = 2'b11;

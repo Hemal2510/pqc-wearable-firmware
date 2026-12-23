@@ -8,15 +8,10 @@
 
 LOG_MODULE_REGISTER(spi_manager, LOG_LEVEL_INF);
 
-/*
- * Chip select: we drive it ourselves, so every FPGA command is exactly ONE
- * CS frame (that is what the FPGA's spi_slave expects).
- *
- * To use another DK pin change these two lines:
- *   gpio0 = pins named P0.xx,  gpio1 = pins named P1.xx
- */
-#define FPGA_CS_PORT_NODE  DT_NODELABEL(gpio1)
-#define FPGA_CS_PIN        12
+/* Keep CS active over the entire SPIM transfer, including DMA chunks. */
+static const struct gpio_dt_spec chip_select =
+    GPIO_DT_SPEC_GET_BY_IDX(DT_NODELABEL(arduino_spi), cs_gpios, 0);
+
 #define CS_SETUP_US     3
 #define CS_HOLD_US      3
 #define CS_GAP_US       5
@@ -24,7 +19,7 @@ LOG_MODULE_REGISTER(spi_manager, LOG_LEVEL_INF);
 #define SPI_DEFAULT_HZ  250000
 
 static const struct device *spi_dev;
-static const struct device *gpio0_dev;
+static K_MUTEX_DEFINE(spi_owner);
 
 /*
  * SPI mode 0 (CPOL=0, CPHA=0), MSB first, 8-bit words.
@@ -48,7 +43,6 @@ int spi_manager_init(void)
     LOG_INF("Initializing SPI Manager...");
 
     spi_dev   = DEVICE_DT_GET(DT_NODELABEL(arduino_spi));
-    gpio0_dev = DEVICE_DT_GET(FPGA_CS_PORT_NODE);
 
     if (!device_is_ready(spi_dev))
     {
@@ -56,14 +50,14 @@ int spi_manager_init(void)
         return -ENODEV;
     }
 
-    if (!device_is_ready(gpio0_dev))
+    if (!gpio_is_ready_dt(&chip_select))
     {
         LOG_ERR("GPIO port for the chip select is not ready");
         return -ENODEV;
     }
 
     /* CS idles high (not selected) */
-    int ret = gpio_pin_configure(gpio0_dev, FPGA_CS_PIN, GPIO_OUTPUT_HIGH);
+    int ret = gpio_pin_configure_dt(&chip_select, GPIO_OUTPUT_INACTIVE);
     if (ret < 0)
     {
         LOG_ERR("CS pin configure failed (%d)", ret);
@@ -71,18 +65,24 @@ int spi_manager_init(void)
     }
 
     LOG_INF("SPI device ready: mode 0, %u Hz, CS pin %d driven by software",
-            (unsigned)spi_cfg_p->frequency, FPGA_CS_PIN);
+            (unsigned)spi_cfg_p->frequency, chip_select.pin);
 
     return 0;
 }
 
 int spi_manager_set_frequency(uint32_t hz)
 {
+    if (hz != 250000 && hz != 500000 && hz != 1000000 && hz != 2000000) {
+        return -EINVAL;
+    }
+
+    k_mutex_lock(&spi_owner, K_FOREVER);
     struct spi_config *next = (spi_cfg_p == &spi_cfg_a) ? &spi_cfg_b : &spi_cfg_a;
 
     *next = *spi_cfg_p;
     next->frequency = hz;
     spi_cfg_p = next;
+    k_mutex_unlock(&spi_owner);
 
     LOG_INF("SPI clock set to %u Hz", (unsigned)hz);
 
@@ -91,7 +91,10 @@ int spi_manager_set_frequency(uint32_t hz)
 
 uint32_t spi_manager_get_frequency(void)
 {
-    return spi_cfg_p->frequency;
+    k_mutex_lock(&spi_owner, K_FOREVER);
+    uint32_t hz = spi_cfg_p->frequency;
+    k_mutex_unlock(&spi_owner);
+    return hz;
 }
 
 /* ---- One CS frame --------------------------------------------------- */
@@ -103,16 +106,19 @@ int spi_manager_frame(const uint8_t *tx, uint8_t *rx, size_t len)
     struct spi_buf rxb = { .buf = rx, .len = len };
     struct spi_buf_set rxs = { .buffers = &rxb, .count = 1 };
 
-    gpio_pin_set_raw(gpio0_dev, FPGA_CS_PIN, 0);     /* select   */
-    k_busy_wait(CS_SETUP_US);
-
-    int ret = spi_transceive(spi_dev, spi_cfg_p,
-                             tx ? &txs : NULL,
-                             rx ? &rxs : NULL);
-
-    k_busy_wait(CS_HOLD_US);
-    gpio_pin_set_raw(gpio0_dev, FPGA_CS_PIN, 1);     /* deselect */
-    k_busy_wait(CS_GAP_US);
+    k_mutex_lock(&spi_owner, K_FOREVER);
+    int ret = gpio_pin_set_dt(&chip_select, 1);
+    if (!ret) {
+        k_busy_wait(CS_SETUP_US);
+        ret = spi_transceive(spi_dev, spi_cfg_p, tx ? &txs : NULL, rx ? &rxs : NULL);
+        k_busy_wait(CS_HOLD_US);
+        int cs_ret = gpio_pin_set_dt(&chip_select, 0);
+        if (!ret) {
+            ret = cs_ret;
+        }
+        k_busy_wait(CS_GAP_US);
+    }
+    k_mutex_unlock(&spi_owner);
 
     if (ret < 0)
     {

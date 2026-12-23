@@ -31,7 +31,7 @@ module controller (
     wire [2:0] ag_layer;
     wire [`ADDR_WIDTH-1:0] ag_addr_a, ag_addr_b;
     wire [`TWIDDLE_ADDR_WIDTH-1:0] ag_twiddle_addr;
-    wire ag_valid, ag_done;
+    wire ag_valid;
 
     address_generator ag_inst (
         .clk(clk), .rst(rst),
@@ -39,7 +39,7 @@ module controller (
         .layer(ag_layer),
         .addr_a(ag_addr_a), .addr_b(ag_addr_b),
         .twiddle_addr(ag_twiddle_addr),
-        .valid(ag_valid), .done(ag_done)
+        .valid(ag_valid), .done()
     );
 
     reg [`ADDR_WIDTH-1:0]         latched_a_r, latched_b_r;
@@ -160,10 +160,10 @@ module controller (
                             scale_idx_r <= scale_idx_r + 1'b1;
                             state_r     <= S_LATCH;
                         end
-                    end else if (ag_done)
-                        state_r <= S_DONE;
-                    else
+                    end else begin
+                        // Observe terminal generator validity after its registered advance.
                         state_r <= S_LATCH;
+                    end
                 end
 
                 S_DONE: begin
