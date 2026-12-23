@@ -4,6 +4,7 @@
 
 #include "fpga_bridge.h"
 #include "spi_manager.h"
+#include "interrupt_manager.h"
 
 enum {
     CMD_INFO = 0x10, CMD_LOAD, CMD_RUN, CMD_STATUS, CMD_READ, CMD_RESET,
@@ -127,6 +128,9 @@ int fpga_bridge_init(void)
     if (!ret) {
         ret = reset_locked();
     }
+    if (!ret && IS_ENABLED(CONFIG_WEARABLE_FPGA_DONE_IRQ)) {
+        interrupt_manager_enable_fpga_done();
+    }
     ready = ret == 0;
     k_mutex_unlock(&owner);
     return ret;
@@ -166,11 +170,18 @@ static int run(enum fpga_transform op)
 {
     uint8_t request[8] = {CMD_RUN, ++sequence, op};
     uint32_t begin = k_cycle_get_32();
+    if (IS_ENABLED(CONFIG_WEARABLE_FPGA_DONE_IRQ)) {
+        k_sem_reset(interrupt_manager_get_fpga_sem());
+    }
     int ret = send_request(request, sizeof(request));
 
     stats.command_ns += elapsed_ns(begin);
     if (!ret) {
         begin = k_cycle_get_32();
+        if (IS_ENABLED(CONFIG_WEARABLE_FPGA_DONE_IRQ)) {
+            // The GPIO event is only a wake hint. Validate status even if it is lost.
+            k_sem_take(interrupt_manager_get_fpga_sem(), K_MSEC(1));
+        }
         ret = wait_status(sequence, STATUS_DONE | STATUS_VALID);
         stats.wait_ns += elapsed_ns(begin);
     }

@@ -29,7 +29,6 @@ static void fpga_done_callback(
     struct gpio_callback *cb,
     uint32_t pins)
 {
-    LOG_INF("FPGA NTT computation done");
     k_sem_give(&fpga_done_sem);
 }
 
@@ -47,13 +46,6 @@ int interrupt_manager_init(void)
     LOG_INF("MAX30102 interrupt configured");
 
     /* ── FPGA DONE ── */
-    gpio_manager_register_fpga_callback(
-        fpga_done_callback);
-
-    gpio_manager_enable_fpga_int();
-
-    LOG_INF("FPGA DONE interrupt configured");
-
     return 0;
 }
 
@@ -61,6 +53,17 @@ int interrupt_manager_init(void)
 struct k_sem *interrupt_manager_get_sem(void)
 {
     return &max30102_data_sem;
+}
+
+void interrupt_manager_enable_fpga_done(void)
+{
+    static bool enabled;
+
+    if (!enabled) {
+        gpio_manager_register_fpga_callback(fpga_done_callback);
+        gpio_manager_enable_fpga_int();
+        enabled = true;
+    }
 }
 
 struct k_sem *interrupt_manager_get_fpga_sem(void)

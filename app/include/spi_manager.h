@@ -7,8 +7,7 @@
 /* ---- Init ---------------------------------------------------------- */
 int      spi_manager_init(void);
 
-/* The FPGA's spi_slave only works up to ~500 kHz while the FPGA runs its
- * logic at 12 MHz (verified in simulation), so the default is 250 kHz. */
+/* The qualification range is 250 kHz to 2 MHz. Board default is 250 kHz. */
 int      spi_manager_set_frequency(uint32_t hz);
 uint32_t spi_manager_get_frequency(void);
 

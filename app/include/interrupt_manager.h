@@ -9,6 +9,7 @@ int interrupt_manager_init(void);
 struct k_sem *interrupt_manager_get_sem(void);
 
 /* ntt_accelerator calls this to wait for FPGA done */
+void interrupt_manager_enable_fpga_done(void);
 struct k_sem *interrupt_manager_get_fpga_sem(void);
 
 #endif

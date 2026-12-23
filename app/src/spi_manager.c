@@ -16,26 +16,52 @@ static const struct gpio_dt_spec chip_select =
 #define CS_HOLD_US      3
 #define CS_GAP_US       5
 
-#define SPI_DEFAULT_HZ  250000
-
 static const struct device *spi_dev;
 static K_MUTEX_DEFINE(spi_owner);
 
-/*
- * SPI mode 0 (CPOL=0, CPHA=0), MSB first, 8-bit words.
- *
- * Two config structs on purpose: the Zephyr SPI driver only re-applies a
- * config (including a new frequency) when it sees a DIFFERENT config
- * pointer. Editing .frequency in one static struct would silently keep the
- * old clock. set_frequency() therefore alternates between a and b.
- */
-static struct spi_config spi_cfg_a = {
-    .frequency = SPI_DEFAULT_HZ,
-    .operation = SPI_WORD_SET(8) | SPI_TRANSFER_MSB | SPI_OP_MODE_MASTER,
-    .slave     = 0,
+/* Distinct immutable addresses let Zephyr cache a configuration safely. */
+#define SPI_MODE0(hz) { .frequency = (hz), \
+    .operation = SPI_WORD_SET(8) | SPI_TRANSFER_MSB | SPI_OP_MODE_MASTER, .slave = 0 }
+static const struct spi_config spi_configs[] = {
+    SPI_MODE0(250000), SPI_MODE0(500000), SPI_MODE0(1000000), SPI_MODE0(2000000),
 };
-static struct spi_config spi_cfg_b;
-static struct spi_config *spi_cfg_p = &spi_cfg_a;
+static const struct spi_config *spi_cfg_p = &spi_configs[0];
+
+#ifdef CONFIG_WEARABLE_FPGA_SPI_ASYNC
+struct spi_completion {
+    struct k_sem ready;
+    int result;
+};
+
+static void spi_finished(const struct device *device, int result, void *context)
+{
+    struct spi_completion *completion = context;
+
+    ARG_UNUSED(device);
+    completion->result = result;
+    k_sem_give(&completion->ready);
+}
+#endif
+
+static int transceive(const struct spi_buf_set *tx, const struct spi_buf_set *rx)
+{
+#ifdef CONFIG_WEARABLE_FPGA_SPI_ASYNC
+    struct spi_completion completion;
+
+    k_sem_init(&completion.ready, 0, 1);
+    int ret = spi_transceive_cb(spi_dev, spi_cfg_p, tx, rx, spi_finished, &completion);
+    if (ret) {
+        return ret;
+    }
+    /* The driver owns the descriptors until completion. Never return while
+     * EasyDMA could still be accessing them. Command timeout is independent.
+     */
+    k_sem_take(&completion.ready, K_FOREVER);
+    return completion.result;
+#else
+    return spi_transceive(spi_dev, spi_cfg_p, tx, rx);
+#endif
+}
 
 /* ---- Init ---------------------------------------------------------- */
 int spi_manager_init(void)
@@ -72,21 +98,15 @@ int spi_manager_init(void)
 
 int spi_manager_set_frequency(uint32_t hz)
 {
-    if (hz != 250000 && hz != 500000 && hz != 1000000 && hz != 2000000) {
-        return -EINVAL;
+    for (size_t i = 0; i < ARRAY_SIZE(spi_configs); i++) {
+        if (spi_configs[i].frequency == hz) {
+            k_mutex_lock(&spi_owner, K_FOREVER);
+            spi_cfg_p = &spi_configs[i];
+            k_mutex_unlock(&spi_owner);
+            return 0;
+        }
     }
-
-    k_mutex_lock(&spi_owner, K_FOREVER);
-    struct spi_config *next = (spi_cfg_p == &spi_cfg_a) ? &spi_cfg_b : &spi_cfg_a;
-
-    *next = *spi_cfg_p;
-    next->frequency = hz;
-    spi_cfg_p = next;
-    k_mutex_unlock(&spi_owner);
-
-    LOG_INF("SPI clock set to %u Hz", (unsigned)hz);
-
-    return 0;
+    return -EINVAL;
 }
 
 uint32_t spi_manager_get_frequency(void)
@@ -110,7 +130,7 @@ int spi_manager_frame(const uint8_t *tx, uint8_t *rx, size_t len)
     int ret = gpio_pin_set_dt(&chip_select, 1);
     if (!ret) {
         k_busy_wait(CS_SETUP_US);
-        ret = spi_transceive(spi_dev, spi_cfg_p, tx ? &txs : NULL, rx ? &rxs : NULL);
+        ret = transceive(tx ? &txs : NULL, rx ? &rxs : NULL);
         k_busy_wait(CS_HOLD_US);
         int cs_ret = gpio_pin_set_dt(&chip_select, 0);
         if (!ret) {

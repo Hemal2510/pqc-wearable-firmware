@@ -17,8 +17,8 @@ static const struct gpio_dt_spec led =
 
 /* ─── FPGA DONE pin — direct GPIO ───────── */
 /* P0.29 — change when real hardware arrives */
-#define FPGA_DONE_PIN   29
-#define FPGA_DONE_FLAGS (GPIO_INPUT | GPIO_PULL_DOWN | GPIO_ACTIVE_HIGH)
+#define FPGA_DONE_PIN DT_GPIO_PIN(DT_PATH(zephyr_user), fpga_done_gpios)
+#define FPGA_DONE_FLAGS (GPIO_INPUT | DT_GPIO_FLAGS(DT_PATH(zephyr_user), fpga_done_gpios))
 
 static const struct device *gpio0_port;
 static struct gpio_callback max30102_cb_data;

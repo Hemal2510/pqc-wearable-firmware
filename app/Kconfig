@@ -13,3 +13,12 @@ config WEARABLE_FPGA_OFFLOAD
 config WEARABLE_FPGA_RATE_SWEEP
     bool "Run the FPGA diagnostic frequency sweep before the KEM benchmark"
     depends on WEARABLE_FPGA_BENCH
+
+config WEARABLE_FPGA_DONE_IRQ
+    bool "Use the OrangeCrab DONE signal as a completion hint"
+    depends on GPIO
+
+config WEARABLE_FPGA_SPI_ASYNC
+    bool "Use the asynchronous Zephyr SPIM API"
+    depends on SPI
+    select SPI_ASYNC

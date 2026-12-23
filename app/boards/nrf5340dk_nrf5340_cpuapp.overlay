@@ -5,6 +5,10 @@
  */
 
 / {
+    zephyr,user {
+        fpga-done-gpios = <&gpio0 29 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>;
+    };
+
     aliases {
         led0 = &led0;
     };
