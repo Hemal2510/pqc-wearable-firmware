@@ -37,8 +37,7 @@ module tb_mod_mult;
 
         fd = $fopen("mod_mult_vectors.txt", "r");
         if (fd == 0) begin
-            $display("ERROR: could not open mod_mult_vectors.txt");
-            $finish;
+            $fatal(1, "ERROR: could not open mod_mult_vectors.txt");
         end
 
         while (!$feof(fd)) begin
@@ -67,7 +66,7 @@ module tb_mod_mult;
         if (fail_count == 0)
             $display("RESULT: ALL PASS");
         else
-            $display("RESULT: FAILURES PRESENT");
+            $fatal(1, "RESULT: FAILURES PRESENT");
         $display("----------------------------------------------------");
 
         $finish;

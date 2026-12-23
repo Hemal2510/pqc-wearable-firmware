@@ -7,7 +7,29 @@ project(pqc_wearable_firmware)
 # ==========================================================
 # wolfSSL
 # ==========================================================
-set(WOLFSSL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../wolfssl)
+set(WOLFSSL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../wolfssl" CACHE PATH "wolfSSL 5.9.1 source tree")
+find_package(Git REQUIRED)
+file(STRINGS "${WOLFSSL_DIR}/wolfssl/version.h" wolfssl_version REGEX "^#define LIBWOLFSSL_VERSION_STRING")
+if(NOT wolfssl_version MATCHES "\"5[.]9[.]1\"")
+    message(FATAL_ERROR "Expected wolfSSL v5.9.1-stable. Set WOLFSSL_DIR to a pristine source tree.")
+endif()
+set(hook_source "${WOLFSSL_DIR}/wolfcrypt/src/wc_mlkem_poly.c")
+set(hook_stage "${CMAKE_CURRENT_BINARY_DIR}/wolfssl-hook")
+set(hook_output "${hook_stage}/wolfcrypt/src/wc_mlkem_poly.c")
+set(hook_patch "${CMAKE_CURRENT_SOURCE_DIR}/../patches/wc_mlkem_poly_fpga_hook.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${hook_patch}")
+configure_file("${hook_source}" "${hook_output}" COPYONLY)
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}"
+            "${GIT_EXECUTABLE}" apply --whitespace=nowarn "${hook_patch}"
+    WORKING_DIRECTORY "${hook_stage}"
+    COMMAND_ERROR_IS_FATAL ANY
+)
+file(STRINGS "${hook_output}" hook_sites REGEX "g_fpga_ntt_enable && fpga_mlkem_")
+list(LENGTH hook_sites hook_site_count)
+if(NOT hook_site_count EQUAL 2)
+    message(FATAL_ERROR "Expected both FPGA hook sites in the staged wolfSSL source")
+endif()
 
 # Tell wolfSSL to use our custom configuration
 target_compile_definitions(app PRIVATE
@@ -69,7 +91,7 @@ target_sources(app PRIVATE
     ${WOLFSSL_DIR}/wolfcrypt/src/sha3.c
     ${WOLFSSL_DIR}/wolfcrypt/src/hash.c
 
-    ${WOLFSSL_DIR}/wolfcrypt/src/wc_mlkem_poly.c
+    "${hook_output}"
     ${WOLFSSL_DIR}/wolfcrypt/src/wc_mlkem.c
 
     ${WOLFSSL_DIR}/wolfcrypt/src/wc_mldsa.c

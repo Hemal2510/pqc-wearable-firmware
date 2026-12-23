@@ -52,8 +52,7 @@ module tb_coeff_ram;
         // Load golden vectors
         fd = $fopen("coeff_ram_vectors.txt", "r");
         if (fd == 0) begin
-            $display("ERROR: could not open coeff_ram_vectors.txt");
-            $finish;
+            $fatal(1, "ERROR: could not open coeff_ram_vectors.txt");
         end
         i = 0;
         while (!$feof(fd) && i < NUM_LINES) begin
@@ -99,11 +98,11 @@ module tb_coeff_ram;
         end
 
         $display("----------------------------------------------------");
-        $display("coeff_ram testbench: %0d steps, %0d passed, %0d failed", cap_idx-1, pass_count, fail_count);
+        $display("coeff_ram testbench: %0d steps, %0d passed, %0d failed", cap_idx, pass_count, fail_count);
         if (fail_count == 0)
             $display("RESULT: ALL PASS");
         else
-            $display("RESULT: FAILURES PRESENT");
+            $fatal(1, "RESULT: FAILURES PRESENT");
         $display("----------------------------------------------------");
 
         $finish;

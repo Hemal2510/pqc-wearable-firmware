@@ -125,7 +125,7 @@ module tb_ntt_core;
         if (errors == 0)
             $display("RESULT: ALL PASS");
         else
-            $display("RESULT: FAILURES PRESENT");
+            $fatal(1, "RESULT: FAILURES PRESENT");
         $display("----------------------------------------------------");
 
         $finish;

@@ -144,7 +144,7 @@ module tb_spi_burst;
         half = 500;  run_all;     // 1 MHz
         half = 250;  run_all;     // 2 MHz
         if (errors == 0) $display("PASS: all burst tests");
-        else             $display("FAIL: %0d errors", errors);
+        else             $fatal(1, "FAIL: %0d errors", errors);
         $finish;
     end
 endmodule

@@ -22,7 +22,7 @@ module tb_butterfly;
     integer test_count, pass_count, fail_count;
 
     butterfly dut (
-        .a(a), .b(b), .w(w),
+        .a(a), .b(b), .w(w), .inv(1'b0),
         .a_out(a_out), .b_out(b_out)
     );
 
@@ -31,8 +31,7 @@ module tb_butterfly;
 
         fd = $fopen("butterfly_vectors.txt", "r");
         if (fd == 0) begin
-            $display("ERROR: could not open butterfly_vectors.txt");
-            $finish;
+            $fatal(1, "ERROR: could not open butterfly_vectors.txt");
         end
 
         while (!$feof(fd)) begin
@@ -61,7 +60,7 @@ module tb_butterfly;
         $display("butterfly testbench: %0d tests, %0d passed, %0d failed",
                   test_count, pass_count, fail_count);
         if (fail_count == 0) $display("RESULT: ALL PASS");
-        else $display("RESULT: FAILURES PRESENT");
+        else $fatal(1, "RESULT: FAILURES PRESENT");
         $display("----------------------------------------------------");
         $finish;
     end

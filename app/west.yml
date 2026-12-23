@@ -1,7 +1,7 @@
 manifest:
   projects:
     - name: wolfssl
-      path: ../wolfssl
-      revision: HEAD
+      url: https://github.com/wolfSSL/wolfssl.git
+      revision: v5.9.1-stable
   self:
     path: app

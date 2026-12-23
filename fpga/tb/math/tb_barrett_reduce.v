@@ -26,8 +26,7 @@ module tb_barrett_reduce;
 
         fd = $fopen("barrett_vectors.txt", "r");
         if (fd == 0) begin
-            $display("ERROR: could not open barrett_vectors.txt");
-            $finish;
+            $fatal(1, "ERROR: could not open barrett_vectors.txt");
         end
 
         while (!$feof(fd)) begin
@@ -55,7 +54,7 @@ module tb_barrett_reduce;
         if (fail_count == 0)
             $display("RESULT: ALL PASS");
         else
-            $display("RESULT: FAILURES PRESENT");
+            $fatal(1, "RESULT: FAILURES PRESENT");
         $display("----------------------------------------------------");
 
         $finish;

@@ -1,170 +1,118 @@
 `timescale 1ns/1ps
-`include "params.vh"
-
 module tb_ntt_top_spi;
+    reg clk48 = 0;
+    always #10.4167 clk48 = ~clk48;
 
-    reg clk, rst;
-    reg sclk, cs_n, mosi;
-    wire miso;
+    reg sclk = 0, cs_n = 1, mosi = 0;
+    wire miso, done_irq;
+    ntt_top dut (.clk48(clk48), .rst(1'b1), .sclk(sclk), .cs_n(cs_n),
+                 .mosi(mosi), .miso(miso), .done_irq(done_irq));
 
-    ntt_top dut (
-        .clk(clk), .rst(rst),
-        .sclk(sclk), .cs_n(cs_n), .mosi(mosi), .miso(miso)
-    );
+    reg [15:0] input_poly [0:255];
+    reg [15:0] transformed [0:255];
+    reg [7:0] ignored, hi, lo;
+    integer fd, index, i, mode;
 
-    always #5 clk = ~clk;
-
-    localparam SCLK_HALF_PERIOD = 500;
-
-    task spi_send_byte(input [7:0] data);
-        integer i;
+    task exchange(input [7:0] tx, output reg [7:0] rx);
+        integer bit_index;
         begin
-            for (i = 7; i >= 0; i = i - 1) begin
-                mosi = data[i];
-                #(SCLK_HALF_PERIOD);
-                sclk = 1'b1;
-                #(SCLK_HALF_PERIOD);
-                sclk = 1'b0;
+            for (bit_index = 7; bit_index >= 0; bit_index = bit_index - 1) begin
+                mosi = tx[bit_index];
+                #500;
+                sclk = 1;
+                rx[bit_index] = miso;
+                #500;
+                sclk = 0;
             end
         end
     endtask
 
-    task spi_recv_byte(output [7:0] data);
-        integer i;
+    task select_slave;
+        begin cs_n = 0; #1000; end
+    endtask
+
+    task deselect_slave;
+        begin #1000; cs_n = 1; #1000; end
+    endtask
+
+    task transform(input [7:0] command);
+        integer wait_cycles;
         begin
-            data = 8'd0;
-            for (i = 7; i >= 0; i = i - 1) begin
-                mosi = 1'b0;
-                #(SCLK_HALF_PERIOD);
-                sclk = 1'b1;
-                #(SCLK_HALF_PERIOD);
-                data[i] = miso;
-                sclk = 1'b0;
+            select_slave;
+            exchange(command, ignored);
+            deselect_slave;
+            if (done_irq !== 1'b0) $fatal(1, "Stale DONE after START");
+            wait_cycles = 0;
+            while (done_irq !== 1'b1 && wait_cycles < 4000) begin
+                @(posedge clk48);
+                repeat (3) @(posedge clk48);
+                wait_cycles = wait_cycles + 1;
             end
+            if (done_irq !== 1'b1) $fatal(1, "Transform never completed");
         end
     endtask
 
-    task spi_write_coeff(input [7:0] addr, input [15:0] wdata);
+    task check_poly(input inverse, input burst);
+        integer k;
+        reg [15:0] expected;
         begin
-            cs_n = 1'b0;
-            spi_send_byte(8'h01);
-            spi_send_byte(addr);
-            spi_send_byte(wdata[15:8]);
-            spi_send_byte(wdata[7:0]);
-            cs_n = 1'b1;
-            #(SCLK_HALF_PERIOD*2);
+            if (burst) begin
+                select_slave;
+                exchange(8'h07, ignored);
+                exchange(8'h00, ignored);
+                exchange(8'h00, ignored);
+            end
+            for (k = 0; k < 256; k = k + 1) begin
+                if (!burst) begin
+                    select_slave;
+                    exchange(8'h02, ignored);
+                    exchange(k[7:0], ignored);
+                end
+                exchange(8'h00, hi);
+                exchange(8'h00, lo);
+                if (!burst) deselect_slave;
+                expected = inverse ? input_poly[k] : transformed[k];
+                if ({hi, lo} !== expected)
+                    $fatal(1, "inverse=%0d burst=%0d coefficient=%0d got=%0d expected=%0d",
+                           inverse, burst, k, {hi, lo}, expected);
+            end
+            if (burst) deselect_slave;
         end
     endtask
-
-    task spi_read_coeff(input [7:0] addr, output [15:0] rdata);
-        reg [7:0] hi, lo;
-        begin
-            cs_n = 1'b0;
-            spi_send_byte(8'h02);
-            spi_send_byte(addr);
-            spi_recv_byte(hi);
-            spi_recv_byte(lo);
-            cs_n = 1'b1;
-            #(SCLK_HALF_PERIOD*2);
-            rdata = {hi, lo};
-        end
-    endtask
-
-    task spi_start;
-        begin
-            cs_n = 1'b0;
-            spi_send_byte(8'h03);
-            cs_n = 1'b1;
-            #(SCLK_HALF_PERIOD*2);
-        end
-    endtask
-
-    task spi_read_status(output [7:0] status);
-        begin
-            cs_n = 1'b0;
-            spi_send_byte(8'h04);
-            spi_recv_byte(status);
-            cs_n = 1'b1;
-            #(SCLK_HALF_PERIOD*2);
-        end
-    endtask
-
-    integer NUM_COEFFS = 256;
-    reg [7:0]  vec_idx   [0:255];
-    reg [15:0] vec_in    [0:255];
-    reg [15:0] vec_out   [0:255];
-
-    integer i, fd, scan_ret;
-    reg [15:0] readback [0:255];
-    reg [7:0]  status_byte;
-    integer pass_count, fail_count;
-    integer poll_count;
 
     initial begin
-        clk = 0; rst = 1;
-        sclk = 0; cs_n = 1; mosi = 0;
-        pass_count = 0; fail_count = 0;
-
         fd = $fopen("controller_vectors.txt", "r");
-        if (fd == 0) begin
-            $display("ERROR: could not open controller_vectors.txt");
-            $finish;
-        end
-        i = 0;
-        while (!$feof(fd) && i < NUM_COEFFS) begin
-            scan_ret = $fscanf(fd, "%d %d %d\n", vec_idx[i], vec_in[i], vec_out[i]);
-            i = i + 1;
-        end
+        if (!fd) $fatal(1, "Missing forward reference vectors");
+        for (i = 0; i < 256; i = i + 1)
+            if ($fscanf(fd, "%d %d %d", index, input_poly[i], transformed[i]) != 3 ||
+                index != i)
+                $fatal(1, "Bad reference vector at coefficient %0d", i);
         $fclose(fd);
-        $display("Loaded %0d coefficient vectors", i);
 
-        #50;
-        rst = 0;
-        #50;
-
-        for (i = 0; i < NUM_COEFFS; i = i + 1) begin
-            spi_write_coeff(vec_idx[i][7:0], vec_in[i]);
-        end
-        $display("All 256 coefficients written via SPI");
-
-        spi_start;
-        $display("START issued via SPI");
-
-        poll_count = 0;
-        status_byte = 8'd0;
-        while (!status_byte[0] && poll_count < 2000) begin
-            spi_read_status(status_byte);
-            poll_count = poll_count + 1;
-        end
-
-        if (!status_byte[0]) begin
-            $display("ERROR: done bit never set after %0d polls", poll_count);
-            $finish;
-        end
-        $display("done=1 after %0d SPI status polls", poll_count);
-
-        for (i = 0; i < NUM_COEFFS; i = i + 1) begin
-            spi_read_coeff(vec_idx[i][7:0], readback[i]);
-        end
-
-        for (i = 0; i < NUM_COEFFS; i = i + 1) begin
-            if (readback[i] === vec_out[i]) begin
-                pass_count = pass_count + 1;
-            end else begin
-                fail_count = fail_count + 1;
-                $display("MISMATCH at idx %0d: got %0d, expected %0d", i, readback[i], vec_out[i]);
+        #3000;
+        for (mode = 0; mode < 2; mode = mode + 1) begin
+            if (mode) begin
+                select_slave;
+                exchange(8'h06, ignored);
+                exchange(8'h00, ignored);
             end
+            for (i = 0; i < 256; i = i + 1) begin
+                if (!mode) begin
+                    select_slave;
+                    exchange(8'h01, ignored);
+                    exchange(i[7:0], ignored);
+                end
+                exchange(input_poly[i][15:8], ignored);
+                exchange(input_poly[i][7:0], ignored);
+                if (!mode) deselect_slave;
+            end
+            if (mode) deselect_slave;
+            transform(8'h03);
+            check_poly(0, mode[0]);
+            transform(8'h05);
+            check_poly(1, mode[0]);
         end
-
-        $display("----------------------------------------------------");
-        $display("tb_ntt_top_spi: %0d coefficients, %0d passed, %0d failed", NUM_COEFFS, pass_count, fail_count);
-        if (fail_count == 0)
-            $display("RESULT: ALL PASS");
-        else
-            $display("RESULT: FAILURES PRESENT");
-        $display("----------------------------------------------------");
-
+        $display("PASS: legacy and burst SPI, forward reference and resident inverse");
         $finish;
     end
-
 endmodule

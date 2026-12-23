@@ -13,7 +13,7 @@ module tb_controller;
 
     controller dut (
         .clk(clk), .rst(rst),
-        .start_i(start_i), .done_o(done_o),
+        .start_i(start_i), .start_inv_i(1'b0), .done_o(done_o),
         .ext_we(ext_we), .ext_addr(ext_addr),
         .ext_wdata(ext_wdata), .ext_rdata(ext_rdata)
     );
@@ -37,8 +37,7 @@ module tb_controller;
 
         fd = $fopen("controller_vectors.txt", "r");
         if (fd == 0) begin
-            $display("ERROR: could not open controller_vectors.txt");
-            $finish;
+            $fatal(1, "ERROR: could not open controller_vectors.txt");
         end
         i = 0;
         while (!$feof(fd) && i < NUM_COEFFS) begin
@@ -76,8 +75,7 @@ module tb_controller;
         end
 
         if (!done_o) begin
-            $display("ERROR: done_o never asserted within %0d cycles", timeout_cycles);
-            $finish;
+            $fatal(1, "ERROR: done_o never asserted within %0d cycles", timeout_cycles);
         end
         $display("done_o asserted after %0d cycles", timeout_cycles);
 
@@ -106,7 +104,7 @@ module tb_controller;
         if (fail_count == 0)
             $display("RESULT: ALL PASS");
         else
-            $display("RESULT: FAILURES PRESENT");
+            $fatal(1, "RESULT: FAILURES PRESENT");
         $display("----------------------------------------------------");
 
         $finish;

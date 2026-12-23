@@ -147,7 +147,7 @@ module tb_new;
         $display("  soft reset command: %0d pulse(s) seen (expect 1)", n_soft);
         if (n_soft !== 1) total_fail = total_fail + 1;
 
-        if (total_fail) $display("TOTAL: %0d FAILURES", total_fail); else $display("TOTAL: ALL PASS");
+        if (total_fail) $fatal(1, "TOTAL: %0d FAILURES", total_fail); else $display("TOTAL: ALL PASS");
         $finish;
     end
 endmodule

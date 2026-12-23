@@ -1,7 +1,7 @@
-diff --git "a/wolfssl\\wolfcrypt\\src\\wc_mlkem_poly.c" "b/wolfssl\\wolfcrypt\\src\\wc_mlkem_poly.c"
-index aa3d783..0845a3e 100644
---- "a/wolfssl\\wolfcrypt\\src\\wc_mlkem_poly.c"
-+++ "b/wolfssl\\wolfcrypt\\src\\wc_mlkem_poly.c"
+diff --git a/wolfcrypt/src/wc_mlkem_poly.c b/wolfcrypt/src/wc_mlkem_poly.c
+index aa3d7835d..0845a3edb 100644
+--- a/wolfcrypt/src/wc_mlkem_poly.c
++++ b/wolfcrypt/src/wc_mlkem_poly.c
 @@ -212,8 +212,17 @@ const sword16 zetas[MLKEM_N / 2] = {
   *
   * @param  [in, out]  r  Polynomial to transform.

@@ -10,7 +10,7 @@ module tb_address_generator;
     wire valid, done;
 
     address_generator dut (
-        .clk(clk), .rst(rst), .start_i(start_i), .advance_i(advance_i),
+        .clk(clk), .rst(rst), .start_i(start_i), .advance_i(advance_i), .inv_i(1'b0),
         .layer(layer), .addr_a(addr_a), .addr_b(addr_b),
         .twiddle_addr(twiddle_addr), .valid(valid), .done(done)
     );
@@ -40,8 +40,7 @@ module tb_address_generator;
 
         fd = $fopen("address_vectors.txt", "r");
         if (fd == 0) begin
-            $display("ERROR: could not open address_vectors.txt");
-            $finish;
+            $fatal(1, "ERROR: could not open address_vectors.txt");
         end
         i = 0;
         while (!$feof(fd) && i < NUM_LINES) begin
@@ -85,6 +84,11 @@ module tb_address_generator;
             @(negedge clk); // one idle cycle between advances, mimics controller's real 2-cycle-per-butterfly pace
         end
 
+        advance_i = 1;
+        @(negedge clk);
+        advance_i = 0;
+        done_seen = done;
+
         for (i = 0; i < cap_idx; i = i + 1) begin
             if (cap_layer[i] === vec_layer[i] && cap_a[i] === vec_a[i] &&
                 cap_b[i] === vec_b[i] && cap_k[i] === vec_k[i]) begin
@@ -104,7 +108,7 @@ module tb_address_generator;
         if (fail_count == 0 && cap_idx == 896 && done_seen)
             $display("RESULT: ALL PASS");
         else
-            $display("RESULT: FAILURES PRESENT OR SEQUENCE LENGTH/DONE MISMATCH");
+            $fatal(1, "RESULT: FAILURES PRESENT OR SEQUENCE LENGTH/DONE MISMATCH");
         $display("----------------------------------------------------");
 
         $finish;

@@ -20,9 +20,10 @@ Output:
 """
 
 import random
+import sys
 from pathlib import Path
 
-SCRIPT_DIR = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent
 
 Q = 3329
 PROD_WIDTH = 24          # unreduced product width (2 x 12-bit inputs)
