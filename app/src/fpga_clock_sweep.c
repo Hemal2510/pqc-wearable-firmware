@@ -12,7 +12,7 @@ static uint16_t input[NTT_N], expected[NTT_N], actual[NTT_N];
 
 void fpga_clock_sweep(void)
 {
-    static const uint32_t rates[] = {250000, 500000, 1000000, 2000000};
+    static const uint32_t rates[] = {250000, 500000, 1000000, 2000000, 4000000};
     uint32_t accepted = 0;
 
     for (size_t rate = 0; rate < ARRAY_SIZE(rates); rate++) {

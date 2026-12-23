@@ -3,9 +3,18 @@ module tb_resident_poly #(parameter integer PIPELINED = 0, CLK_DIV_BIT = 1);
     `include "tb_common.vh"
     reg clk48 = 0;
     always #10.4167 clk48 = ~clk48;
-    wire done_irq;
+    wire done_irq, busy_trace;
+    integer busy_cycles = 0;
+    always @(posedge dut.clk) begin
+        if (busy_trace)
+            busy_cycles = busy_cycles + 1;
+        else if (busy_cycles != 0) begin
+            $display("FPGA busy cycles=%0d", busy_cycles);
+            busy_cycles = 0;
+        end
+    end
     ntt_top #(.PIPELINED(PIPELINED), .CLK_DIV_BIT(CLK_DIV_BIT)) dut (.clk48(clk48), .rst(1'b1), .sclk(sclk), .cs_n(cs_n),
-                 .mosi(mosi), .miso(miso), .done_irq(done_irq));
+                 .mosi(mosi), .miso(miso), .done_irq(done_irq), .busy_trace(busy_trace));
 
     reg [15:0] a [0:255], b [0:255], sum [0:255], three_products [0:255];
     reg [7:0] seq = 0;
@@ -100,7 +109,7 @@ module tb_resident_poly #(parameter integer PIPELINED = 0, CLK_DIV_BIT = 1);
                 $fatal(1, "Bad reference row %0d", i);
         $fclose(fd);
 
-        SCLK_PERIOD_NS = 500;
+        SCLK_PERIOD_NS = CLK_DIV_BIT == 0 ? 250 : 500;
         #120000;
         upload(4, 0);
         status(0, 3, 15);

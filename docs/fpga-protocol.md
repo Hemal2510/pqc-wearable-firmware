@@ -4,7 +4,7 @@ Protocol 1 uses mode 0, MSB first, eight bits per byte, one CS frame per command
 
 | Command | Frame or response |
 |---|---|
-| INFO 10 | Six bytes. Response from byte offset 2 is A5, 5A, version, slot count. |
+| INFO 10 | Seven bytes. Response from byte offset 2 is A5, 5A, version, slot count, capability flags. Bit 0 identifies resident arithmetic; bit 1 identifies the 24 MHz SPI front end. |
 | LOAD 11 | Command, sequence, slot and domain, count (0100), 512 coefficient bytes, CRC over all preceding bytes. Bit 7 of the slot byte declares NTT-domain input. |
 | RUN 12 | Command, sequence, operation, destination, input A, input B, CRC. Operations 1 and 2 are forward and inverse in-place transforms. Operations 3, 4 and 5 are base-case multiply, add and multiply-accumulate. |
 | STATUS 13 | Six bytes. Response from offset 2 is A5, sequence, flags, error. Flags are DONE, BUSY, ANY_VALID, SCRUB in bits 0–3. Errors are frame/CRC (1), busy (2), operand/range (3), or invalid operation/domain (4). |

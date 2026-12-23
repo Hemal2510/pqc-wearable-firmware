@@ -70,7 +70,7 @@ module ntt_top #(
     wire guarded_done, miso_data;
     assign miso = cs_n ? 1'bz : miso_data;
     generate if (GUARDED) begin : guarded_interface
-        spi_poly #(.SLOTS(POLY_SLOTS)) spi_inst (
+        spi_poly #(.SLOTS(POLY_SLOTS), .FAST_CLOCK(CLK_DIV_BIT == 0)) spi_inst (
             .clk(clk), .rst(rst_int), .sclk(sclk), .cs_n(cs_n), .mosi(mosi), .miso(miso_data),
             .ext_we(ext_we), .ext_addr(ext_addr), .ext_wdata(ext_wdata), .ext_rdata(ext_rdata),
             .start_pulse(start_pulse), .start_inv_pulse(start_inv_pulse),

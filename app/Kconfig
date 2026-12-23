@@ -28,3 +28,11 @@ config WEARABLE_FPGA_FUSED_DEC
     help
       Experimental. The portable C path falls back to wolfSSL on any command
       failure. Requires a four-slot coprocessor bitstream.
+
+config WEARABLE_FPGA_SPI_KHZ
+    int "Previously qualified FPGA SPI benchmark rate in kHz"
+    range 250 4000
+    default 250
+    help
+      Supported selections are 250, 500, 1000, 2000 and, for the 24 MHz
+      bitstream only, 4000. Every boot probes at 250 before using this rate.

@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from poly_reference import write_vectors
+from poly_reference import write_inverse_vectors, write_vectors
 
 FPGA = Path(__file__).resolve().parents[1]
 
@@ -18,6 +18,7 @@ def run(args, build):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=FPGA.parent / "build-rtl")
+    parser.add_argument("--exhaustive-barrett", action="store_true")
     parser.add_argument("--pipeline", action="store_true")
     parser.add_argument("--fabric-mhz", type=int, choices=(12, 24), default=12)
     parser.add_argument("benches", nargs="*", help="Optional testbench file stems")
@@ -28,12 +29,21 @@ def main():
     shutil.copyfile(FPGA / "tb/interface/controller_vectors_fips203.txt",
                     build / "controller_vectors.txt")
     write_vectors(build / "resident_poly.txt")
+    write_inverse_vectors(build / "inverse_poly.txt")
     rtl = sorted((FPGA / "rtl").rglob("*.v"))
     benches = sorted((FPGA / "tb").rglob("tb_*.v"))
     if options.benches:
         benches = [bench for bench in benches if bench.stem in options.benches]
         if {bench.stem for bench in benches} != set(options.benches):
             parser.error("Unknown testbench")
+    if options.exhaustive_barrett:
+        for value in range(1 << 24):
+            estimate = (value * 5039) >> 24
+            remainder = (value - estimate * 3329) & 8191
+            reduced = remainder - 3329 if remainder >= 3329 else remainder
+            if reduced != value % 3329:
+                raise AssertionError(f"Barrett fixed-width model failed for {value}")
+        print("PASS: exhaustive 24-bit Barrett fixed-width model", flush=True)
     for bench in benches:
         module = re.search(r"(?m)^module\s+(\w+)", bench.read_text()).group(1)
         output = build / (bench.stem + ".vvp")

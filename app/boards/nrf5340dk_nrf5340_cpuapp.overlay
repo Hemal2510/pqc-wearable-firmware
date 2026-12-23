@@ -40,3 +40,8 @@
 &cryptocell {
     status = "okay";
 };
+
+&timer2 {
+    status = "okay";
+    prescaler = <4>;
+};

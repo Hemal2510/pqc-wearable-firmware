@@ -3,7 +3,8 @@
 // Versioned mode-0 SPI transport. Each mutating request commits on CS rising.
 // Invalid or incomplete uploads leave their destination invalid.
 module spi_poly #(
-    parameter integer SLOTS = 1
+    parameter integer SLOTS = 1,
+    parameter integer FAST_CLOCK = 0
 ) (
     input wire clk, rst, sclk, cs_n, mosi,
     output wire miso,
@@ -161,6 +162,7 @@ module spi_poly #(
                     end
                 end
                 count <= 0; bits <= 0; cmd <= 0; request <= 0; tx <= 0;
+                rx_shift <= 0; data_hi <= 0; read_low <= 0;
                 crc_rx <= 16'hffff; crc_seen <= 0; crc_tx <= 16'hffff;
                 read_allowed <= 0; bad_data <= 0; blocked <= 0;
             end else if (bit_edge) begin
@@ -181,6 +183,7 @@ module spi_poly #(
                                 2: tx <= 8'h5a;
                                 3: tx <= 8'h01;
                                 4: tx <= SLOTS;
+                                5: tx <= {6'b0, FAST_CLOCK != 0, 1'b1};
                                 default: ;
                             endcase
                             STATUS: case (count)

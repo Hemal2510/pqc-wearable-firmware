@@ -21,3 +21,5 @@ cmake --build build-mcu-v5
 ```
 
 Review the recovered clock sweep as a diagnostic. Its requested SPI rate is not a measured rate. The bench expects SCK P1.15, MOSI P1.13, MISO P1.14, CS P1.12 and a shared ground. The historical hardware comparison used 250 kHz.
+
+See [the development report](fpga-development-report.md) and [physical test procedure](fpga-physical-testing.md) for the final profiles, artifact comparisons and firmware build variants.

@@ -3,9 +3,18 @@ module tb_spi_poly #(parameter integer PIPELINED = 0, CLK_DIV_BIT = 1);
     `include "tb_common.vh"
     reg clk48 = 0;
     always #10.4167 clk48 = ~clk48;
-    wire done_irq;
+    wire done_irq, busy_trace;
+    integer busy_cycles = 0;
+    always @(posedge dut.clk) begin
+        if (busy_trace)
+            busy_cycles = busy_cycles + 1;
+        else if (busy_cycles != 0) begin
+            $display("FPGA busy cycles=%0d", busy_cycles);
+            busy_cycles = 0;
+        end
+    end
     ntt_top #(.PIPELINED(PIPELINED), .CLK_DIV_BIT(CLK_DIV_BIT)) dut (.clk48(clk48), .rst(1'b1), .sclk(sclk), .cs_n(cs_n),
-                 .mosi(mosi), .miso(miso), .done_irq(done_irq));
+                 .mosi(mosi), .miso(miso), .done_irq(done_irq), .busy_trace(busy_trace));
 
     reg [15:0] source [0:255];
     reg [15:0] forward [0:255];
@@ -46,11 +55,11 @@ module tb_spi_poly #(parameter integer PIPELINED = 0, CLK_DIV_BIT = 1);
         end
     endtask
 
-    task load(input [1:0] kind);
+    task load(input [1:0] kind, input ntt_domain);
         integer j;
         begin
             seq = seq + 1;
-            txb[0] = 8'h11; txb[1] = seq; txb[2] = 0;
+            txb[0] = 8'h11; txb[1] = seq; txb[2] = ntt_domain ? 8'h80 : 0;
             txb[3] = 1; txb[4] = 0;
             for (j = 0; j < 256; j = j + 1)
                 {txb[5 + 2*j], txb[6 + 2*j]} = source[j];
@@ -102,21 +111,23 @@ module tb_spi_poly #(parameter integer PIPELINED = 0, CLK_DIV_BIT = 1);
                 $fatal(1, "Bad vector row %0d", i);
         $fclose(fd);
 
-        SCLK_PERIOD_NS = 500;
+        SCLK_PERIOD_NS = CLK_DIV_BIT == 0 ? 250 : 500;
         #100000;
         txb[0] = 8'h10;
-        spi_frame(6);
+        spi_frame(7);
+        if (rxb[6] !== (CLK_DIV_BIT == 0 ? 8'h03 : 8'h01))
+            $fatal(1, "bad clock capability flags");
         if ({rxb[2], rxb[3], rxb[4], rxb[5]} !== 32'ha55a0104)
             $fatal(1, "bad capability response");
         run(1);
         status(0, 4);
-        load(1);
+        load(1, 0);
         status(0, 1);
-        load(2);
+        load(2, 0);
         status(0, 1);
-        load(3);
+        load(3, 0);
         status(0, 3);
-        load(0);
+        load(0, 0);
         status(4, 0);
         run(1);
         status(2, 0);
@@ -136,7 +147,19 @@ module tb_spi_poly #(parameter integer PIPELINED = 0, CLK_DIV_BIT = 1);
         spi_frame(4);
         #110000;
         status(0, 0);
-        $display("PASS: guarded whole-top SPI, malformed frames, forward/inverse, CRC and recovery");
+        fd = $fopen("inverse_poly.txt", "r");
+        if (!fd) $fatal(1, "Missing independent inverse reference");
+        for (i = 0; i < 256; i = i + 1)
+            if ($fscanf(fd, "%d %d", source[i], forward[i]) != 2)
+                $fatal(1, "Bad inverse vector row %0d", i);
+        $fclose(fd);
+        load(0, 1);
+        status(4, 0);
+        run(2);
+        #400000;
+        status(5, 0);
+        readback(0);
+        $display("PASS: guarded whole-top SPI, malformed frames, independent forward/inverse, CRC and recovery");
         $finish;
     end
 endmodule

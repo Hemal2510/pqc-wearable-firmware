@@ -16,6 +16,8 @@
 #include "ntt_accelerator.h"
 #include "fpga_mlkem_hook.h"
 #include "fpga_bridge.h"
+#include "fpga_timing.h"
+#include "fpga_bridge.h"
 
 LOG_MODULE_REGISTER(main_module, LOG_LEVEL_INF);
 
@@ -169,6 +171,23 @@ static void sensor_bringup(void)
 }
 #endif /* SENSOR_BRINGUP == 2 */
 
+static int select_configured_fpga_rate(void)
+{
+    uint32_t rate = CONFIG_WEARABLE_FPGA_SPI_KHZ * 1000u;
+
+    if (rate == 250000) {
+        return 0;
+    }
+    int ret = fpga_bridge_set_frequency(rate);
+    if (!ret) {
+        ret = ntt_accelerator_init();
+    }
+    if (ret) {
+        LOG_ERR("FPGA requested SPI rate %u Hz unavailable (%d)", rate, ret);
+    }
+    return ret;
+}
+
 #if FPGA_BRINGUP
 void fpga_clock_sweep(void);
 void mlkem_fpga_test_start(void);
@@ -186,7 +205,9 @@ static void fpga_bringup(void)
         if (IS_ENABLED(CONFIG_WEARABLE_FPGA_RATE_SWEEP)) {
             fpga_clock_sweep();
         }
-        mlkem_fpga_test_start();
+        if (!select_configured_fpga_rate()) {
+            mlkem_fpga_test_start();
+        }
     }
     while (1) {
         k_sleep(K_FOREVER);
@@ -197,6 +218,10 @@ static void fpga_bringup(void)
 int main(void)
 {
     int ret;
+
+    if (fpga_timing_init()) {
+        LOG_WRN("FPGA TIMER2 unavailable; using the Zephyr system counter");
+    }
 
     LOG_INF("=================================");
     LOG_INF("PQC Wearable Firmware Booting");
@@ -246,6 +271,9 @@ int main(void)
     /* -- FPGA Accelerator -- */
     if (IS_ENABLED(CONFIG_WEARABLE_FPGA_OFFLOAD)) {
         ret = ntt_accelerator_init();
+        if (ret == 0) {
+            ret = select_configured_fpga_rate();
+        }
         if (ret == 0) {
             fpga_mlkem_set_enabled(1);
         } else {

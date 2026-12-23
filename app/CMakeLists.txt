@@ -78,6 +78,7 @@ target_sources(app PRIVATE
     src/tasks.c
 
     src/fpga_bridge.c
+    src/fpga_timing.c
     src/ntt_accelerator.c
     src/fpga_mlkem_hook.c
     src/mlkem_fpga_test.c

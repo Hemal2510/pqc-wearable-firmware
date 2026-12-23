@@ -24,6 +24,7 @@ static K_MUTEX_DEFINE(spi_owner);
     .operation = SPI_WORD_SET(8) | SPI_TRANSFER_MSB | SPI_OP_MODE_MASTER, .slave = 0 }
 static const struct spi_config spi_configs[] = {
     SPI_MODE0(250000), SPI_MODE0(500000), SPI_MODE0(1000000), SPI_MODE0(2000000),
+    SPI_MODE0(4000000),
 };
 static const struct spi_config *spi_cfg_p = &spi_configs[0];
 

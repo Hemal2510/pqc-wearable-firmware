@@ -5,23 +5,18 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/wc_mlkem.h>
 
-#include "ntt_accelerator.h"
 #include "fpga_bridge.h"
 #include "fpga_mlkem_hook.h"
+#include "fpga_timing.h"
+#include "spi_manager.h"
 
 LOG_MODULE_REGISTER(mlkem_fpga_test, LOG_LEVEL_INF);
 
-/* If crypto_manager.c passes a different type to wc_MlKemKey_Init, change this */
-#ifndef TEST_KEM_TYPE
-#define TEST_KEM_TYPE   WC_ML_KEM_768
-#endif
-
-#define PK_SZ   WC_ML_KEM_768_PUBLIC_KEY_SIZE
-#define SK_SZ   WC_ML_KEM_768_PRIVATE_KEY_SIZE
-#define CT_SZ   1088
-#define SS_SZ   32
-#define SEED_SZ 64
-#define MSG_SZ  32
+#define PK_SZ WC_ML_KEM_768_PUBLIC_KEY_SIZE
+#define SK_SZ WC_ML_KEM_768_PRIVATE_KEY_SIZE
+#define CT_SZ WC_ML_KEM_768_CIPHER_TEXT_SIZE
+#define SS_SZ 32
+#define TRIALS 3
 
 static K_SEM_DEFINE(fpga_diagnostics_ready, 0, 1);
 
@@ -30,126 +25,156 @@ void mlkem_fpga_test_start(void)
     k_sem_give(&fpga_diagnostics_ready);
 }
 
-typedef struct {
-    uint8_t  pk[PK_SZ];
-    uint8_t  sk[SK_SZ];
-    uint8_t  ct[CT_SZ];
-    uint8_t  ss_e[SS_SZ];
-    uint8_t  ss_d[SS_SZ];
-    uint32_t t_key, t_enc, t_dec;
-} kem_run_t;
+struct kem_run {
+    uint8_t pk[PK_SZ], sk[SK_SZ], ct[CT_SZ], ss_e[SS_SZ], ss_d[SS_SZ], ss_rejected[SS_SZ];
+};
 
-static kem_run_t run_sw, run_hw;
-static MlKemKey  key;
-static uint8_t   seed[SEED_SZ], msg[MSG_SZ];
+static struct kem_run software, hardware;
+static MlKemKey key;
+static uint8_t seed[64], msg[32];
 
-static int do_run(kem_run_t *r)
+static fpga_timestamp_t begin_operation(void)
 {
-    int ret;
-    uint32_t t0;
+    fpga_stats_reset();
+    fpga_mlkem_reset_time();
+    return fpga_now();
+}
 
-    ret = wc_MlKemKey_Init(&key, TEST_KEM_TYPE, NULL, INVALID_DEVID);
-    if (ret) { LOG_ERR("Init %d", ret); return ret; }
+static void log_operation(unsigned int trial, bool hw, const char *phase, fpga_timestamp_t begin)
+{
+    uint64_t total = fpga_elapsed_ns(begin);
+    struct fpga_stats bridge = fpga_stats_get();
+    struct fpga_hook_time hook = fpga_mlkem_get_time();
+    uint64_t residual = total > hook.total_ns ? total - hook.total_ns : 0;
 
-    t0 = k_uptime_get_32();
-    ret = wc_MlKemKey_MakeKeyWithRandom(&key, seed, SEED_SZ);
-    r->t_key = k_uptime_get_32() - t0;
-    if (ret) { LOG_ERR("MakeKey %d", ret); goto out; }
+    LOG_INF("KEM trial=%u hw=%u phase=%s total_us=%llu hook_us=%llu other_us=%llu",
+            trial, hw, phase, total / 1000, hook.total_ns / 1000, residual / 1000);
+    if (hw) {
+        LOG_INF("FPGA prep_us=%llu upload_us=%llu command_us=%llu accept_seen_us=%llu",
+                (hook.prepare_ns + bridge.prepare_ns) / 1000,
+                bridge.upload_ns / 1000, bridge.command_ns / 1000,
+                bridge.accept_status_ns / 1000);
+        LOG_INF("FPGA wait_us=%llu read_us=%llu post_us=%llu scrub_us=%llu spi_us=%llu",
+                bridge.wait_ns / 1000, bridge.readback_ns / 1000,
+                (hook.post_ns + bridge.decode_ns) / 1000,
+                bridge.cleanup_ns / 1000, bridge.spi_ns / 1000);
+        LOG_INF("FPGA bytes=%llu frames=%u polls=%u operations=%u errors=%u recoveries=%u retries=0",
+                bridge.bytes, bridge.frames, bridge.status_frames, bridge.completed,
+                bridge.errors, bridge.recoveries);
+        LOG_INF("FPGA forward=%u inverse=%u multiply=%u add=%u mac=%u",
+                bridge.operations[1], bridge.operations[2], bridge.operations[3],
+                bridge.operations[4], bridge.operations[5]);
+        LOG_INF("FPGA op_wall_us forward=%llu inverse=%llu multiply=%llu add=%llu mac=%llu",
+                bridge.commands_ns[1] / 1000, bridge.commands_ns[2] / 1000,
+                bridge.commands_ns[3] / 1000, bridge.commands_ns[4] / 1000,
+                bridge.commands_ns[5] / 1000);
+    }
+}
 
-    ret = wc_MlKemKey_EncodePublicKey(&key, r->pk, PK_SZ);
-    if (ret) { LOG_ERR("EncodePk %d", ret); goto out; }
-    ret = wc_MlKemKey_EncodePrivateKey(&key, r->sk, SK_SZ);
-    if (ret) { LOG_ERR("EncodeSk %d", ret); goto out; }
+static int do_run(struct kem_run *r, unsigned int trial, bool hw)
+{
+    int ret = wc_MlKemKey_Init(&key, WC_ML_KEM_768, NULL, INVALID_DEVID);
 
-    t0 = k_uptime_get_32();
-    ret = wc_MlKemKey_EncapsulateWithRandom(&key, r->ct, r->ss_e, msg, MSG_SZ);
-    r->t_enc = k_uptime_get_32() - t0;
-    if (ret) { LOG_ERR("Encaps %d", ret); goto out; }
+    if (ret) {
+        return ret;
+    }
 
-    t0 = k_uptime_get_32();
-    ret = wc_MlKemKey_Decapsulate(&key, r->ss_d, r->ct, CT_SZ);
-    r->t_dec = k_uptime_get_32() - t0;
-    if (ret) { LOG_ERR("Decaps %d", ret); goto out; }
-out:
+    fpga_timestamp_t begin = begin_operation();
+    ret = wc_MlKemKey_MakeKeyWithRandom(&key, seed, sizeof(seed));
+    log_operation(trial, hw, "keygen", begin);
+    if (!ret) {
+        ret = wc_MlKemKey_EncodePublicKey(&key, r->pk, sizeof(r->pk));
+    }
+    if (!ret) {
+        ret = wc_MlKemKey_EncodePrivateKey(&key, r->sk, sizeof(r->sk));
+    }
+    if (!ret) {
+        begin = begin_operation();
+        ret = wc_MlKemKey_EncapsulateWithRandom(&key, r->ct, r->ss_e, msg, sizeof(msg));
+        log_operation(trial, hw, "encaps", begin);
+    }
+    if (!ret) {
+        begin = begin_operation();
+        ret = wc_MlKemKey_Decapsulate(&key, r->ss_d, r->ct, sizeof(r->ct));
+        log_operation(trial, hw, "decaps", begin);
+    }
+    if (!ret) {
+        r->ct[0] ^= 1;
+        begin = begin_operation();
+        ret = wc_MlKemKey_Decapsulate(&key, r->ss_rejected, r->ct, sizeof(r->ct));
+        log_operation(trial, hw, "reject", begin);
+        r->ct[0] ^= 1;
+    }
     wc_MlKemKey_Free(&key);
     return ret;
 }
 
-static int cmp(const char *name, const uint8_t *a, const uint8_t *b, size_t n)
+static int run_case(struct kem_run *run, unsigned int trial, bool hw)
 {
-    for (size_t i = 0; i < n; i++) {
-        if (a[i] != b[i]) {
-            LOG_ERR("  %-6s MISMATCH at byte %u (sw=%02x fpga=%02x)",
-                    name, (unsigned)i, a[i], b[i]);
-            return 1;
-        }
-    }
-    LOG_INF("  %-6s identical (%u bytes)", name, (unsigned)n);
-    return 0;
+    fpga_mlkem_set_enabled(hw);
+    int ret = do_run(run, trial, hw);
+
+    fpga_mlkem_set_enabled(0);
+    return ret;
+}
+
+static bool match(void)
+{
+    return !memcmp(software.pk, hardware.pk, PK_SZ) &&
+           !memcmp(software.sk, hardware.sk, SK_SZ) &&
+           !memcmp(software.ct, hardware.ct, CT_SZ) &&
+           !memcmp(software.ss_e, hardware.ss_e, SS_SZ) &&
+           !memcmp(software.ss_d, hardware.ss_d, SS_SZ) &&
+           !memcmp(software.ss_e, software.ss_d, SS_SZ) &&
+           !memcmp(software.ss_rejected, hardware.ss_rejected, SS_SZ) &&
+           memcmp(software.ss_e, software.ss_rejected, SS_SZ) != 0;
 }
 
 static void test_thread(void *a, void *b, void *c)
 {
-    int bad = 0;
-
-    ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
-    k_sem_take(&fpga_diagnostics_ready, K_FOREVER);
-
-    for (int i = 0; i < SEED_SZ; i++) { seed[i] = (uint8_t)i; }
-    for (int i = 0; i < MSG_SZ;  i++) { msg[i]  = (uint8_t)(0xA0 + i); }
-
-    LOG_INF("=== ML-KEM-768 FPGA vs software test ===");
-
-    if (ntt_accelerator_init() < 0) {
-        LOG_ERR("FPGA init failed");
-        return;
-    }
-
-    /* ---- software ---- */
-    fpga_mlkem_set_enabled(0);
-    LOG_INF("software run...");
-    if (do_run(&run_sw)) { return; }
-    LOG_INF("software: keygen %u ms, encaps %u ms, decaps %u ms",
-            run_sw.t_key, run_sw.t_enc, run_sw.t_dec);
-    bad += cmp("sw ss", run_sw.ss_e, run_sw.ss_d, SS_SZ);
-
-    /* ---- FPGA ---- */
-    g_fpga_ntt_calls = g_fpga_intt_calls = g_fpga_fallbacks = g_fpga_dot_calls = 0;
-    fpga_mlkem_set_enabled(1);
-    LOG_INF("FPGA run (slow, SPI is still 250 kHz)...");
-    if (do_run(&run_hw)) {
-        fpga_mlkem_set_enabled(0);
-        fpga_clear(&run_sw, sizeof(run_sw));
-        fpga_clear(&run_hw, sizeof(run_hw));
-        return;
-    }
-    fpga_mlkem_set_enabled(0);
-    LOG_INF("fpga: keygen %u ms, encaps %u ms, decaps %u ms",
-            run_hw.t_key, run_hw.t_enc, run_hw.t_dec);
-    LOG_INF("fpga calls: NTT=%u INTT=%u resident dot=%u fallbacks=%u",
-            g_fpga_ntt_calls, g_fpga_intt_calls, g_fpga_dot_calls, g_fpga_fallbacks);
-
-    /* ---- compare ---- */
-    LOG_INF("--- comparison ---");
-    bad += cmp("hw ss", run_hw.ss_e, run_hw.ss_d, SS_SZ);
-    bad += cmp("pk",    run_sw.pk,   run_hw.pk,   PK_SZ);
-    bad += cmp("sk",    run_sw.sk,   run_hw.sk,   SK_SZ);
-    bad += cmp("ct",    run_sw.ct,   run_hw.ct,   CT_SZ);
-    bad += cmp("ss_e",  run_sw.ss_e, run_hw.ss_e, SS_SZ);
-    bad += cmp("ss_d",  run_sw.ss_d, run_hw.ss_d, SS_SZ);
-
     const bool fused = IS_ENABLED(CONFIG_WEARABLE_FPGA_FUSED_DEC);
+    unsigned int passing = 0;
 
-    if (bad == 0 && g_fpga_fallbacks == 0 && g_fpga_dot_calls == (fused ? 1 : 0) &&
-        g_fpga_ntt_calls == (fused ? 9 : 12) && g_fpga_intt_calls == (fused ? 8 : 9)) {
-        LOG_INF("*** PASS: FPGA-assisted ML-KEM-768 is byte-exact ***");
-    } else {
-        LOG_ERR("*** FAIL: %d mismatches, %u fallbacks ***", bad, g_fpga_fallbacks);
+    ARG_UNUSED(a);
+    ARG_UNUSED(b);
+    ARG_UNUSED(c);
+    k_sem_take(&fpga_diagnostics_ready, K_FOREVER);
+    LOG_INF("FPGA benchmark requested SPI rate=%u Hz", spi_manager_get_frequency());
+
+    for (unsigned int trial = 0; trial < TRIALS; trial++) {
+        for (unsigned int i = 0; i < sizeof(seed); i++) {
+            seed[i] = (uint8_t)(i + 53 * trial);
+        }
+        for (unsigned int i = 0; i < sizeof(msg); i++) {
+            msg[i] = (uint8_t)(0xa0 + i + 29 * trial);
+        }
+        g_fpga_ntt_calls = g_fpga_intt_calls = g_fpga_fallbacks = g_fpga_dot_calls = 0;
+
+        bool hardware_first = (trial & 1) != 0;
+        int first = run_case(hardware_first ? &hardware : &software, trial, hardware_first);
+        int second = run_case(hardware_first ? &software : &hardware, trial, !hardware_first);
+        LOG_INF("trial=%u NTT=%u INTT=%u resident=%u fallbacks=%u",
+                trial, g_fpga_ntt_calls, g_fpga_intt_calls, g_fpga_dot_calls, g_fpga_fallbacks);
+
+        bool accepted = first == 0 && second == 0 && match() && g_fpga_fallbacks == 0 &&
+                        g_fpga_ntt_calls == (fused ? 12 : 18) &&
+                        g_fpga_intt_calls == (fused ? 12 : 14) &&
+                        g_fpga_dot_calls == (fused ? 2 : 0);
+        fpga_clear(&software, sizeof(software));
+        fpga_clear(&hardware, sizeof(hardware));
+        if (!accepted) {
+            LOG_ERR("FPGA ML-KEM comparison failed trial=%u status=%d/%d", trial, first, second);
+            break;
+        }
+        passing++;
     }
-    fpga_clear(&run_sw, sizeof(run_sw));
-    fpga_clear(&run_hw, sizeof(run_hw));
+
+    if (passing == TRIALS) {
+        LOG_INF("PASS FPGA ML-KEM-768 trials=%u (including implicit rejection)", passing);
+    } else {
+        LOG_ERR("FAIL FPGA ML-KEM-768 trials=%u/%u", passing, TRIALS);
+    }
 }
 
-K_THREAD_DEFINE(mlkem_fpga_test_tid, 32768, test_thread,
-                NULL, NULL, NULL, 10, 0, 0);
-#endif /* MLKEM_FPGA_TEST */
+K_THREAD_DEFINE(mlkem_fpga_test_tid, 32768, test_thread, NULL, NULL, NULL, 10, 0, 0);
+#endif

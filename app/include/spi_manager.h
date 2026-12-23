@@ -7,7 +7,7 @@
 /* ---- Init ---------------------------------------------------------- */
 int      spi_manager_init(void);
 
-/* The qualification range is 250 kHz to 2 MHz. Board default is 250 kHz. */
+/* The qualification range is 250 kHz to 4 MHz. Board default is 250 kHz. */
 int      spi_manager_set_frequency(uint32_t hz);
 uint32_t spi_manager_get_frequency(void);
 

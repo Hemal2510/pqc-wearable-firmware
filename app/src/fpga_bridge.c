@@ -3,6 +3,7 @@
 #include <zephyr/kernel.h>
 
 #include "fpga_bridge.h"
+#include "fpga_timing.h"
 #include "spi_manager.h"
 #include "interrupt_manager.h"
 
@@ -17,6 +18,7 @@ static K_MUTEX_DEFINE(owner);
 static struct fpga_stats stats;
 static bool ready;
 static uint8_t slot_count;
+static bool poly_capable, fast_clock;
 static uint8_t sequence;
 static uint8_t tx[FRAME_LOAD];
 static uint8_t rx[FRAME_READ];
@@ -30,11 +32,6 @@ void fpga_clear(void *address, unsigned int length)
     while (length--) {
         *bytes++ = 0;
     }
-}
-
-static uint64_t elapsed_ns(uint32_t begin)
-{
-    return k_cyc_to_ns_floor64(k_cycle_get_32() - begin);
 }
 
 static uint16_t crc16(const uint8_t *data, size_t size)
@@ -55,15 +52,20 @@ static int bus(const uint8_t *send, uint8_t *receive, size_t size)
 {
     stats.frames++;
     stats.bytes += size;
-    return spi_manager_frame(send, receive, size);
+    fpga_timestamp_t begin = fpga_now();
+    int ret = spi_manager_frame(send, receive, size);
+    stats.spi_ns += fpga_elapsed_ns(begin);
+    return ret;
 }
 
 static int send_request(uint8_t *packet, size_t size)
 {
+    fpga_timestamp_t begin = fpga_now();
     uint16_t crc = crc16(packet, size - 2);
 
     packet[size - 2] = crc >> 8;
     packet[size - 1] = crc;
+    stats.prepare_ns += fpga_elapsed_ns(begin);
     return bus(packet, NULL, size);
 }
 
@@ -71,6 +73,7 @@ static int read_status(uint8_t request, uint8_t *status)
 {
     const uint8_t status_tx[6] = {CMD_STATUS};
     uint8_t status_rx[6] = {0};
+    stats.status_frames++;
     int ret = bus(status_tx, status_rx, sizeof(status_tx));
 
     if (ret) {
@@ -87,20 +90,30 @@ static int read_status(uint8_t request, uint8_t *status)
     return status_rx[5] ? -EPROTO : 0;
 }
 
-static int wait_status(uint8_t request, uint8_t required)
+static int wait_status(uint8_t request, uint8_t required, bool command)
 {
     int64_t deadline = k_uptime_get() + COMMAND_TIMEOUT_MS;
     uint8_t status;
     int ret;
+    bool first = true;
+    fpga_timestamp_t begin = fpga_now();
 
     do {
         ret = read_status(request, &status);
+        if (command && first) {
+            stats.accept_status_ns += fpga_elapsed_ns(begin);
+        }
         if (ret) {
             return ret;
         }
         if (!(status & (STATUS_BUSY | STATUS_SCRUB))) {
             return (status & required) == required ? 0 : -EPROTO;
         }
+        if (command && first && IS_ENABLED(CONFIG_WEARABLE_FPGA_DONE_IRQ)) {
+            // GPIO is a wake hint. The next poll still verifies the sequence.
+            k_sem_take(interrupt_manager_get_fpga_sem(), K_MSEC(1));
+        }
+        first = false;
     } while (k_uptime_get() < deadline);
 
     return -ETIMEDOUT;
@@ -111,13 +124,13 @@ static int reset_locked(void)
     uint8_t request[4] = {CMD_RESET, ++sequence};
     int ret = send_request(request, sizeof(request));
 
-    return ret ? ret : wait_status(sequence, 0);
+    return ret ? ret : wait_status(sequence, 0, false);
 }
 
 int fpga_bridge_init(void)
 {
-    const uint8_t info_tx[6] = {CMD_INFO};
-    uint8_t info_rx[6] = {0};
+    const uint8_t info_tx[7] = {CMD_INFO};
+    uint8_t info_rx[7] = {0};
     int ret;
 
     k_mutex_lock(&owner, K_FOREVER);
@@ -135,6 +148,8 @@ int fpga_bridge_init(void)
     }
     ready = ret == 0;
     slot_count = ready ? info_rx[5] : 0;
+    poly_capable = ready && (info_rx[6] & 1);
+    fast_clock = ready && (info_rx[6] & 2);
     k_mutex_unlock(&owner);
     return ret;
 }
@@ -144,14 +159,21 @@ int fpga_bridge_set_frequency(uint32_t hz)
     int ret;
 
     k_mutex_lock(&owner, K_FOREVER);
-    ret = spi_manager_set_frequency(hz);
-    ready = false;
+    if (hz == 4000000 && !fast_clock) {
+        ret = -ENOTSUP;
+    } else {
+        ret = spi_manager_set_frequency(hz);
+        if (!ret) {
+            ready = false;
+        }
+    }
     k_mutex_unlock(&owner);
     return ret;
 }
 
 static int load(const uint16_t *in, bool ntt_domain, uint8_t slot)
 {
+    fpga_timestamp_t pack_begin = fpga_now();
     tx[0] = CMD_LOAD;
     tx[1] = ++sequence;
     tx[2] = slot | (ntt_domain ? 0x80 : 0);
@@ -164,34 +186,35 @@ static int load(const uint16_t *in, bool ntt_domain, uint8_t slot)
         tx[5 + 2 * i] = in[i] >> 8;
         tx[6 + 2 * i] = in[i];
     }
-    uint32_t begin = k_cycle_get_32();
+    stats.prepare_ns += fpga_elapsed_ns(pack_begin);
+    uint64_t before_spi = stats.spi_ns;
     int ret = send_request(tx, FRAME_LOAD);
-    stats.upload_ns += elapsed_ns(begin);
 
-    return ret ? ret : wait_status(sequence, STATUS_VALID);
+    stats.upload_ns += stats.spi_ns - before_spi;
+
+    return ret ? ret : wait_status(sequence, STATUS_VALID, false);
 }
 
 static int run(uint8_t op, uint8_t dst, uint8_t lhs, uint8_t rhs)
 {
     uint8_t request[8] = {CMD_RUN, ++sequence, op, dst, lhs, rhs};
-    uint32_t begin = k_cycle_get_32();
+    fpga_timestamp_t begin = fpga_now();
+    fpga_timestamp_t start = begin;
     if (IS_ENABLED(CONFIG_WEARABLE_FPGA_DONE_IRQ)) {
         k_sem_reset(interrupt_manager_get_fpga_sem());
     }
     int ret = send_request(request, sizeof(request));
 
-    stats.command_ns += elapsed_ns(begin);
+    stats.command_ns += fpga_elapsed_ns(begin);
     if (!ret) {
-        begin = k_cycle_get_32();
-        if (IS_ENABLED(CONFIG_WEARABLE_FPGA_DONE_IRQ)) {
-            // The GPIO event is only a wake hint. Validate status even if it is lost.
-            k_sem_take(interrupt_manager_get_fpga_sem(), K_MSEC(1));
-        }
-        ret = wait_status(sequence, STATUS_DONE | STATUS_VALID);
-        stats.wait_ns += elapsed_ns(begin);
+        begin = fpga_now();
+        ret = wait_status(sequence, STATUS_DONE | STATUS_VALID, true);
+        stats.wait_ns += fpga_elapsed_ns(begin);
     }
     if (!ret) {
         stats.completed++;
+        stats.operations[op]++;
+        stats.commands_ns[op] += fpga_elapsed_ns(start);
     }
     return ret;
 }
@@ -202,13 +225,14 @@ static int read_result(uint8_t slot)
     tx[0] = CMD_READ;
     tx[1] = sequence;
     tx[2] = slot;
-    uint32_t begin = k_cycle_get_32();
+    fpga_timestamp_t begin = fpga_now();
     int ret = bus(tx, rx, FRAME_READ);
-    stats.readback_ns += elapsed_ns(begin);
+    stats.readback_ns += fpga_elapsed_ns(begin);
 
     if (ret) {
         return ret;
     }
+    begin = fpga_now();
     if (rx[3] != 0xa5 ||
         crc16(rx + 4, 2 * FPGA_NUM_COEFFS) != (((uint16_t)rx[516] << 8) | rx[517])) {
         return -EBADMSG;
@@ -219,20 +243,21 @@ static int read_result(uint8_t slot)
             return -EBADMSG;
         }
     }
+    stats.decode_ns += fpga_elapsed_ns(begin);
     return 0;
 }
 
 /* Caller holds owner and has completed or abandoned its last request. */
 static int finish_exchange(int ret, uint16_t *out)
 {
-    uint32_t begin = k_cycle_get_32();
+    fpga_timestamp_t begin = fpga_now();
 
     if (ret) {
         stats.recoveries++;
     }
     int cleanup = reset_locked();
 
-    stats.cleanup_ns += elapsed_ns(begin);
+    stats.cleanup_ns += fpga_elapsed_ns(begin);
     if (cleanup) {
         ready = false;
         if (!ret) {
@@ -279,10 +304,12 @@ int fpga_transform_poly(const uint16_t *in, uint16_t *out, enum fpga_transform o
 
 static int load_signed(const int16_t *src, bool ntt_domain, uint8_t slot)
 {
+    fpga_timestamp_t begin = fpga_now();
     for (unsigned int i = 0; i < FPGA_NUM_COEFFS; i++) {
         int32_t residue = src[i] % 3329;
         canonical[i] = (uint16_t)(residue + (residue < 0 ? 3329 : 0));
     }
+    stats.prepare_ns += fpga_elapsed_ns(begin);
     return load(canonical, ntt_domain, slot);
 }
 
@@ -295,7 +322,7 @@ int fpga_dot_inverse(const int16_t *secret_ntt, const int16_t *coeffs, uint16_t 
         return -EINVAL;
     }
     k_mutex_lock(&owner, K_FOREVER);
-    if (!ready || slot_count != 4) {
+    if (!ready || slot_count != 4 || !poly_capable) {
         k_mutex_unlock(&owner);
         return -ENODEV;
     }

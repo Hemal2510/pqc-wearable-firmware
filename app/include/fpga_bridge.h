@@ -13,9 +13,12 @@ enum fpga_transform {
 };
 
 struct fpga_stats {
-    uint64_t upload_ns, command_ns, wait_ns, readback_ns, cleanup_ns;
+    uint64_t prepare_ns, spi_ns, upload_ns, command_ns, accept_status_ns;
+    uint64_t wait_ns, readback_ns, decode_ns, cleanup_ns;
+    uint64_t commands_ns[6];
     uint64_t bytes;
-    uint32_t frames, completed, errors, recoveries;
+    uint32_t frames, status_frames, completed, errors, recoveries;
+    uint32_t operations[6];
 };
 
 int fpga_bridge_init(void);

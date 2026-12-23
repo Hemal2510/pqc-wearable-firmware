@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <zephyr/sys/atomic.h>
 #include "fpga_mlkem_hook.h"
+#include "fpga_timing.h"
 
 #include "ntt_accelerator.h"
 #include "fpga_bridge.h"
@@ -23,6 +24,7 @@ uint32_t g_fpga_fallbacks;
 uint32_t g_fpga_dot_calls;
 
 static K_MUTEX_DEFINE(hk_lock);
+static struct fpga_hook_time times;
 static uint16_t hk_in[NTT_N];
 static uint16_t hk_out[NTT_N];
 
@@ -36,8 +38,24 @@ int fpga_mlkem_enabled(void)
     return atomic_get(&fpga_enabled) != 0;
 }
 
+struct fpga_hook_time fpga_mlkem_get_time(void)
+{
+    k_mutex_lock(&hk_lock, K_FOREVER);
+    struct fpga_hook_time snapshot = times;
+    k_mutex_unlock(&hk_lock);
+    return snapshot;
+}
+
+void fpga_mlkem_reset_time(void)
+{
+    k_mutex_lock(&hk_lock, K_FOREVER);
+    times = (struct fpga_hook_time){0};
+    k_mutex_unlock(&hk_lock);
+}
+
 static int run_fpga(const int16_t *r, bool inverse)
 {
+    fpga_timestamp_t begin = fpga_now();
 
     for (int i = 0; i < NTT_N; i++) {
         int32_t v = (int32_t)r[i] % HK_Q;
@@ -47,6 +65,7 @@ static int run_fpga(const int16_t *r, bool inverse)
         hk_in[i] = (uint16_t)v;
     }
 
+    times.prepare_ns += fpga_elapsed_ns(begin);
     return fpga_transform_poly(hk_in, hk_out, inverse ? FPGA_INVERSE : FPGA_FORWARD);
 }
 
@@ -55,8 +74,10 @@ int fpga_mlkem_ntt(int16_t *r)
 {
     int ret;
 
+    fpga_timestamp_t begin = fpga_now();
     k_mutex_lock(&hk_lock, K_FOREVER);
     ret = run_fpga(r, 0);
+    fpga_timestamp_t post = fpga_now();
     if (ret == 0) {
         for (int i = 0; i < NTT_N; i++) {
             r[i] = (int16_t)hk_out[i];
@@ -68,6 +89,8 @@ int fpga_mlkem_ntt(int16_t *r)
     }
     fpga_clear(hk_in, sizeof(hk_in));
     fpga_clear(hk_out, sizeof(hk_out));
+    times.post_ns += fpga_elapsed_ns(post);
+    times.total_ns += fpga_elapsed_ns(begin);
     k_mutex_unlock(&hk_lock);
     return ret;
 }
@@ -76,8 +99,10 @@ int fpga_mlkem_invntt(int16_t *r)
 {
     int ret;
 
+    fpga_timestamp_t begin = fpga_now();
     k_mutex_lock(&hk_lock, K_FOREVER);
     ret = run_fpga(r, 1);
+    fpga_timestamp_t post = fpga_now();
     if (ret == 0) {
         for (int i = 0; i < NTT_N; i++) {
             r[i] = (int16_t)(((uint32_t)hk_out[i] * HK_MONT) % HK_Q);
@@ -89,15 +114,19 @@ int fpga_mlkem_invntt(int16_t *r)
     }
     fpga_clear(hk_in, sizeof(hk_in));
     fpga_clear(hk_out, sizeof(hk_out));
+    times.post_ns += fpga_elapsed_ns(post);
+    times.total_ns += fpga_elapsed_ns(begin);
     k_mutex_unlock(&hk_lock);
     return ret;
 }
 
 int fpga_mlkem_dot_inv(int16_t *r, const int16_t *a, const int16_t *b)
 {
+    fpga_timestamp_t begin = fpga_now();
     k_mutex_lock(&hk_lock, K_FOREVER);
     int ret = fpga_dot_inverse(a, b, hk_out);
 
+    fpga_timestamp_t post = fpga_now();
     if (ret == 0) {
         // wolfSSL's pointwise R^-1 and inverse scaling by R cancel.
         for (unsigned int i = 0; i < NTT_N; i++) {
@@ -108,6 +137,8 @@ int fpga_mlkem_dot_inv(int16_t *r, const int16_t *a, const int16_t *b)
         g_fpga_fallbacks++;
     }
     fpga_clear(hk_out, sizeof(hk_out));
+    times.post_ns += fpga_elapsed_ns(post);
+    times.total_ns += fpga_elapsed_ns(begin);
     k_mutex_unlock(&hk_lock);
     return ret;
 }
