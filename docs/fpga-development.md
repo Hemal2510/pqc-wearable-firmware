@@ -15,7 +15,8 @@ Use nRF Connect SDK v2.9.3 (nrf `6961c01f95c2ec9f0f61870b68904bd398811f49`, Zeph
 From the SDK toolchain environment, set `ZEPHYR_BASE` to that SDK's Zephyr directory and use the following from the repository root. Calling CMake directly also works when the Nordic SDK and application reside on different Windows drives.
 
 ```powershell
-cmake -S "$env:ZEPHYR_BASE/share/sysbuild" -B build-mcu-v5 -G Ninja "-DBOARD=nrf5340dk/nrf5340/cpuapp" "-DAPP_DIR=$((Get-Location).Path)/app" "-Dapp_WOLFSSL_DIR=D:/path/to/wolfssl"
+$env:WOLFSSL_DIR = 'D:/path/to/wolfssl'
+cmake -S "$env:ZEPHYR_BASE/share/sysbuild" -B build-mcu-v5 -G Ninja "-DBOARD=nrf5340dk/nrf5340/cpuapp" "-DAPP_DIR=$((Get-Location).Path)/app"
 cmake --build build-mcu-v5
 ```
 

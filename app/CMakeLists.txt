@@ -7,7 +7,11 @@ project(pqc_wearable_firmware)
 # ==========================================================
 # wolfSSL
 # ==========================================================
-set(WOLFSSL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../wolfssl" CACHE PATH "wolfSSL 5.9.1 source tree")
+set(wolfssl_default "${CMAKE_CURRENT_SOURCE_DIR}/../wolfssl")
+if(DEFINED ENV{WOLFSSL_DIR})
+    set(wolfssl_default "$ENV{WOLFSSL_DIR}")
+endif()
+set(WOLFSSL_DIR "${wolfssl_default}" CACHE PATH "wolfSSL 5.9.1 source tree")
 find_package(Git REQUIRED)
 file(STRINGS "${WOLFSSL_DIR}/wolfssl/version.h" wolfssl_version REGEX "^#define LIBWOLFSSL_VERSION_STRING")
 if(NOT wolfssl_version MATCHES "\"5[.]9[.]1\"")
