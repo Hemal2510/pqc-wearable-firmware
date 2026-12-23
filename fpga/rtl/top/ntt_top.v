@@ -21,6 +21,7 @@
 // ---------------------------------------------------------------------
 module ntt_top #(
     parameter integer GUARDED = 1,
+    parameter integer POLY_SLOTS = 4,
     parameter integer HB_BIT = 24      // heartbeat speed (24 = about 1.4 blinks per second)
 ) (
     input  wire clk48,
@@ -50,7 +51,8 @@ module ntt_top #(
     wire rst_int = (por_cnt != 4'hF);
 
     wire                    ext_we;
-    wire [`ADDR_WIDTH-1:0]  ext_addr;
+    wire [9:0]               ext_addr;
+    wire [1:0]               start_slot;
     wire [15:0]             ext_wdata;
     wire [15:0]             ext_rdata;
     wire                    start_pulse;
@@ -71,21 +73,21 @@ module ntt_top #(
 
     wire guarded_done;
     generate if (GUARDED) begin : guarded_interface
-        wire [9:0] guarded_addr;
-        assign ext_addr = guarded_addr[7:0];
-        spi_poly spi_inst (
+        spi_poly #(.SLOTS(POLY_SLOTS)) spi_inst (
             .clk(clk), .rst(rst_int), .sclk(sclk), .cs_n(cs_n), .mosi(mosi), .miso(miso),
-            .ext_we(ext_we), .ext_addr(guarded_addr), .ext_wdata(ext_wdata), .ext_rdata(ext_rdata),
+            .ext_we(ext_we), .ext_addr(ext_addr), .ext_wdata(ext_wdata), .ext_rdata(ext_rdata),
             .start_pulse(start_pulse), .start_inv_pulse(start_inv_pulse),
-            .reset_pulse(soft_rst_pulse), .operation(), .dst(), .lhs(), .rhs(),
+            .reset_pulse(soft_rst_pulse), .operation(), .dst(start_slot), .lhs(), .rhs(),
             .busy_i(busy_o), .done_i(done_o), .done_irq(guarded_done)
         );
     end else begin : legacy_interface
         assign guarded_done = done_o;
+        assign ext_addr[9:8] = 0;
+        assign start_slot = 0;
         spi_slave spi_inst (
         .clk(clk), .rst(rst_int),
         .sclk(sclk), .cs_n(cs_n), .mosi(mosi), .miso(miso),
-        .ext_we(ext_we), .ext_addr(ext_addr),
+        .ext_we(ext_we), .ext_addr(ext_addr[7:0]),
         .ext_wdata(ext_wdata), .ext_rdata(ext_rdata),
         .start_pulse(start_pulse), .start_inv_pulse(start_inv_pulse),
         .soft_rst_pulse(soft_rst_pulse),
@@ -95,7 +97,7 @@ module ntt_top #(
 
     controller ctrl_inst (
         .clk(clk), .rst(ctrl_rst),
-        .start_i(start_pulse), .start_inv_i(start_inv_pulse),
+        .start_i(start_pulse), .start_inv_i(start_inv_pulse), .start_slot(start_slot),
         .done_o(done_o), .busy_o(busy_o),
         .ext_we(ext_we), .ext_addr(ext_addr),
         .ext_wdata(ext_wdata), .ext_rdata(ext_rdata)

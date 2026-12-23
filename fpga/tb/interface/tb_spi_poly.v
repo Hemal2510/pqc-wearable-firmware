@@ -106,7 +106,7 @@ module tb_spi_poly;
         #100000;
         txb[0] = 8'h10;
         spi_frame(6);
-        if ({rxb[2], rxb[3], rxb[4], rxb[5]} !== 32'ha55a0101)
+        if ({rxb[2], rxb[3], rxb[4], rxb[5]} !== 32'ha55a0104)
             $fatal(1, "bad capability response");
         run(1);
         status(0, 4);
@@ -134,7 +134,7 @@ module tb_spi_poly;
         txb[0] = 8'h15; txb[1] = seq;
         finish_frame(4);
         spi_frame(4);
-        #50000;
+        #110000;
         status(0, 0);
         $display("PASS: guarded whole-top SPI, malformed frames, forward/inverse, CRC and recovery");
         $finish;

@@ -13,8 +13,8 @@ module tb_controller;
 
     controller dut (
         .clk(clk), .rst(rst),
-        .start_i(start_i), .start_inv_i(1'b0), .done_o(done_o),
-        .ext_we(ext_we), .ext_addr(ext_addr),
+        .start_i(start_i), .start_slot(2'd0), .start_inv_i(1'b0), .done_o(done_o),
+        .ext_we(ext_we), .ext_addr({2'd0, ext_addr}),
         .ext_wdata(ext_wdata), .ext_rdata(ext_rdata)
     );
 

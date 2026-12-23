@@ -122,7 +122,7 @@ int fpga_bridge_init(void)
     ready = false;
     ret = bus(info_tx, info_rx, sizeof(info_tx));
     if (!ret && (info_rx[2] != 0xa5 || info_rx[3] != 0x5a ||
-                 info_rx[4] != 1 || info_rx[5] != 1)) {
+                 info_rx[4] != 1 || (info_rx[5] != 1 && info_rx[5] != 4))) {
         ret = -ENODEV;
     }
     if (!ret) {

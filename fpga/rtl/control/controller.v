@@ -10,18 +10,20 @@ module controller (
     input  wire                        rst,
 
     input  wire                        start_i,       // forward NTT
+    input  wire [1:0]                  start_slot,
     input  wire                        start_inv_i,   // inverse NTT (+ scaling)
     output reg                         done_o,
     output wire                        busy_o,
 
     input  wire                        ext_we,
-    input  wire [`ADDR_WIDTH-1:0]      ext_addr,
+    input  wire [9:0]                  ext_addr,
     input  wire [15:0]                 ext_wdata,
     output wire [15:0]                 ext_rdata
 );
 
     localparam [`COEFF_WIDTH-1:0] INV_N = 12'd3303;   // 128^-1 mod 3329
 
+    reg [1:0] active_slot;
     reg  ag_start_r;
     reg  ag_advance_r;
     reg  inv_r;
@@ -83,16 +85,16 @@ module controller (
     wire [15:0] internal_wdata_a = {4'd0, bf_a_out};
     wire [15:0] internal_wdata_b = {4'd0, bf_b_out};
 
-    wire [`ADDR_WIDTH-1:0] ram_addr_a_mux  = ext_access_allowed ? ext_addr   : ram_addr_a_internal;
+    wire [9:0] ram_addr_a_mux = ext_access_allowed ? ext_addr : {active_slot, ram_addr_a_internal};
     wire                   ram_we_a_mux    = ext_access_allowed ? ext_we     : internal_we_a;
     wire [15:0]            ram_wdata_a_mux = ext_access_allowed ? ext_wdata  : internal_wdata_a;
 
     assign ext_rdata = ram_rdata_a;
 
-    coeff_ram ram_inst (
+    coeff_banked_ram ram_inst (
         .clk(clk),
         .addr_a(ram_addr_a_mux), .we_a(ram_we_a_mux), .wdata_a(ram_wdata_a_mux), .rdata_a(ram_rdata_a),
-        .addr_b(ram_addr_b_internal), .we_b(internal_we_b), .wdata_b(internal_wdata_b), .rdata_b(ram_rdata_b)
+        .addr_b({active_slot, ram_addr_b_internal}), .we_b(internal_we_b), .wdata_b(internal_wdata_b), .rdata_b(ram_rdata_b)
     );
 
     wire any_start = start_i | start_inv_i;
@@ -100,6 +102,7 @@ module controller (
     always @(posedge clk or posedge rst) begin
         if (rst) begin
             state_r      <= S_IDLE;
+            active_slot  <= 0;
             ag_start_r   <= 1'b0;
             ag_advance_r <= 1'b0;
             done_o       <= 1'b0;
@@ -118,6 +121,7 @@ module controller (
                 S_IDLE: begin
                     done_o <= 1'b0;
                     if (any_start) begin
+                        active_slot <= start_slot;
                         inv_r      <= start_inv_i;
                         ag_start_r <= 1'b1;
                         state_r    <= S_WAIT;
@@ -170,6 +174,7 @@ module controller (
                     done_o <= 1'b1;
                     if (any_start) begin
                         done_o     <= 1'b0;          // FIX: clear DONE when a new run starts
+                        active_slot <= start_slot;
                         inv_r      <= start_inv_i;
                         ag_start_r <= 1'b1;
                         state_r    <= S_WAIT;
