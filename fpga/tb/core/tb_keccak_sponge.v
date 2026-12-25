@@ -51,6 +51,7 @@ module tb_keccak_sponge;
             clear = 1;
             @(negedge clk);
             clear = 0;
+            repeat (27) @(negedge clk);
             if (in_ready || out_valid || dut.lanes[0] !== 0 || dut.lanes[24] !== 0)
                 $fatal(1, "clear did not remove sponge state");
         end
@@ -59,7 +60,7 @@ module tb_keccak_sponge;
     end
 
     initial begin
-        #5000000;
+        #50000000;
         $fatal(1, "Keccak test timeout");
     end
 endmodule

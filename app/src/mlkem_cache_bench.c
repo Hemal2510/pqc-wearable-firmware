@@ -110,6 +110,8 @@ static int run_key(WC_RNG *rng, unsigned int generation)
         if (ret) {
             break;
         }
+        /* Let the serial backend drain between pairs, outside all timers. */
+        k_msleep(50);
     }
     wc_MlKemKey_Free(&control);
     wc_MlKemKey_Free(&cached);

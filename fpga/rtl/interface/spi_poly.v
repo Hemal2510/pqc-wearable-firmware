@@ -60,7 +60,6 @@ module spi_poly #(
     wire clean_cmd = MATRIX && cmd == CLEAN;
     wire load_cmd = cmd == LOAD || (MATRIX && cmd == LOAD_PACKED);
     wire kem_cmd = FULL && (cmd == LOAD_HASH || cmd == ENCAP);
-    wire [4:0] kem_byte_index = count[4:0] - 5'd2;
     wire job_busy = kem_running ? kem_busy : busy_i;
     wire job_done = kem_running ? kem_done : done_i;
     wire [9:0] payload_end = cmd == LOAD_PACKED ? 10'd389 : 10'd517;
@@ -352,9 +351,9 @@ module spi_poly #(
                                 if (count < 34) crc_rx <= crc_byte(crc_rx, rx);
                                 if (count >= 2 && count < 34 && !blocked && !unavailable) begin
                                     if (cmd == LOAD_HASH)
-                                        public_hash[{kem_byte_index,3'b0} +: 8] <= rx;
+                                        public_hash <= {rx, public_hash[255:8]};
                                     else
-                                        kem_message[{kem_byte_index,3'b0} +: 8] <= rx;
+                                        kem_message <= {rx, kem_message[255:8]};
                                 end
                                 if (count == 34) crc_seen[15:8] <= rx;
                                 if (count == 35) crc_seen[7:0] <= rx;

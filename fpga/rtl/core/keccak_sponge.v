@@ -1,5 +1,5 @@
-// Byte-stream FIPS 202 sponge with one round in two fabric cycles.
-// mode 0/1/2/3 selects SHA3-256, SHA3-512, SHAKE128, SHAKE256 respectively.
+// Byte-stream FIPS 202 sponge with one shared 64-bit permutation datapath.
+// Row and column passes use two clocked lane stores. Clear overwrites both stores.
 module keccak_sponge (
     input wire clk, rst, start, clear,
     input wire [1:0] mode,
@@ -11,26 +11,36 @@ module keccak_sponge (
     output wire out_valid,
     output wire [7:0] out_byte
 );
-    localparam IDLE = 0, ABSORB = 1, PAD = 2, THETA = 3, MIX = 4, SQUEEZE = 5;
-    localparam TO_ABSORB = 0, TO_PAD = 1, TO_SQUEEZE = 2;
-
-    reg [2:0] state;
+    localparam IDLE=0, SCRUB=1, ABSORB_READ=2, ABSORB_BYTE=3,
+               PAD_READ=4, PAD_WRITE=5, FINAL_READ=6, FINAL_WRITE=7,
+               PARITY_READ=8, PARITY_ACCUM=9,
+               RHO_READ=10, RHO_DELTA=11, RHO_ROTATE=12,
+               CHI_READ=13, CHI_LATCH=14, CHI_WRITE=15,
+               OUT_READ=16, OUT_BYTE=17;
+    localparam TO_ABSORB=0, TO_PAD=1, TO_SQUEEZE=2;
+    reg [4:0] state, lane, round;
+    reg [2:0] column;
     reg [1:0] after_round;
     reg [7:0] rate, suffix, position;
-    reg [4:0] round;
-    reg [63:0] lanes [0:24];
-    reg [63:0] delta [0:4];
-    wire [63:0] parity [0:4], striped [0:24], permuted [0:24], mixed [0:24];
-    wire [4:0] lane_index = position[7:3];
+    reg restart, empty_request;
+    reg [63:0] lanes [0:24], alternate [0:24];
+    reg [63:0] parity [0:4], row_values [0:4];
+    reg [63:0] a_data, b_data, theta;
+    reg [4:0] a_addr, b_addr;
+    reg [63:0] a_write, b_write;
+    reg a_we, b_we;
     wire [5:0] shift = {position[2:0], 3'b000};
-    wire [4:0] final_lane = rate[7:3] - 1'b1;
-    wire [63:0] input_mask = {56'b0, in_byte} << shift;
-    wire [63:0] suffix_mask = {56'b0, suffix} << shift;
-    wire [7:0] lane_byte [0:24];
+    wire [4:0] rate_last_lane = rate[7:3] - 1'b1;
+    wire [2:0] prev_col = column == 0 ? 3'd4 : column - 1'b1;
+    wire [2:0] next_col = column == 4 ? 3'd0 : column + 1'b1;
+    wire [2:0] next2_col = column >= 3 ? column - 3'd3 : column + 3'd2;
+    wire [63:0] next_parity = parity[next_col];
+    wire [5:0] rotate = rotation({27'b0, lane});
+    wire [5:0] rotate_right = -rotate;
 
-    assign in_ready = state == ABSORB;
-    assign out_valid = state == SQUEEZE;
-    assign out_byte = out_valid ? lane_byte[lane_index] : 8'b0;
+    assign in_ready = state == ABSORB_BYTE;
+    assign out_valid = state == OUT_BYTE;
+    assign out_byte = out_valid ? a_data[shift +: 8] : 8'b0;
 
     function integer rotation(input integer index);
         begin
@@ -65,28 +75,99 @@ module keccak_sponge (
         end
     endfunction
 
-    genvar x, y;
-    generate for (x = 0; x < 5; x = x + 1) begin : column
-        assign parity[x] = lanes[x] ^ lanes[x+5] ^ lanes[x+10] ^ lanes[x+15] ^ lanes[x+20];
-        for (y = 0; y < 5; y = y + 1) begin : row
-            localparam INDEX = x + 5*y;
-            localparam ROTATE = rotation(INDEX);
-            assign lane_byte[INDEX] = lanes[INDEX][shift +: 8];
-            assign striped[INDEX] = lanes[INDEX] ^ delta[x];
-            assign permuted[y + 5*((2*x + 3*y) % 5)] =
-                (striped[INDEX] << ROTATE) | (striped[INDEX] >> (64-ROTATE));
-            assign mixed[INDEX] = permuted[INDEX] ^
-                ((~permuted[(x+1)%5 + 5*y]) & permuted[(x+2)%5 + 5*y]);
+    function [4:0] pi_index(input [4:0] index);
+        begin
+            case (index)
+                5'd0: pi_index = 5'd0;
+                5'd1: pi_index = 5'd10;
+                5'd2: pi_index = 5'd20;
+                5'd3: pi_index = 5'd5;
+                5'd4: pi_index = 5'd15;
+                5'd5: pi_index = 5'd16;
+                5'd6: pi_index = 5'd1;
+                5'd7: pi_index = 5'd11;
+                5'd8: pi_index = 5'd21;
+                5'd9: pi_index = 5'd6;
+                5'd10: pi_index = 5'd7;
+                5'd11: pi_index = 5'd17;
+                5'd12: pi_index = 5'd2;
+                5'd13: pi_index = 5'd12;
+                5'd14: pi_index = 5'd22;
+                5'd15: pi_index = 5'd23;
+                5'd16: pi_index = 5'd8;
+                5'd17: pi_index = 5'd18;
+                5'd18: pi_index = 5'd3;
+                5'd19: pi_index = 5'd13;
+                5'd20: pi_index = 5'd14;
+                5'd21: pi_index = 5'd24;
+                5'd22: pi_index = 5'd9;
+                5'd23: pi_index = 5'd19;
+                5'd24: pi_index = 5'd4;
+                default: pi_index = 0;
+            endcase
         end
-    end endgenerate
+    endfunction
+
+    always @* begin
+        a_addr = lane;
+        b_addr = lane;
+        a_write = 0;
+        b_write = 0;
+        a_we = 0;
+        b_we = 0;
+        case (state)
+            SCRUB: begin a_we = 1; b_we = 1; end
+            ABSORB_READ, ABSORB_BYTE, OUT_READ, OUT_BYTE: begin
+                a_addr = position[7:3];
+                a_we = state == ABSORB_BYTE && in_valid;
+                a_write = a_data ^ ({56'b0, in_byte} << shift);
+            end
+            PAD_READ, PAD_WRITE: begin
+                a_addr = position[7:3];
+                a_we = state == PAD_WRITE;
+                a_write = a_data ^ ({56'b0, suffix} << shift);
+            end
+            FINAL_READ, FINAL_WRITE: begin
+                a_addr = rate_last_lane;
+                a_we = state == FINAL_WRITE;
+                a_write = a_data ^ 64'h8000000000000000;
+            end
+            RHO_ROTATE: begin
+                b_addr = pi_index(lane);
+                b_we = 1;
+                b_write = (theta << rotate) | (theta >> rotate_right);
+            end
+            CHI_WRITE: begin
+                a_we = 1;
+                a_write = row_values[column] ^ ((~row_values[next_col]) & row_values[next2_col]);
+                if (lane == 0) a_write = a_write ^ round_constant(round);
+            end
+            default: ;
+        endcase
+    end
+
+    // Both arrays use a single synchronous address per cycle. Reads and writes
+    // are scheduled on different cycles where the previous value is required.
+    always @(posedge clk) begin
+        if (rst || clear || start) begin
+            a_data <= 0;
+            b_data <= 0;
+        end else begin
+            if (a_we) lanes[a_addr] <= a_write;
+            else a_data <= lanes[a_addr];
+            if (b_we) alternate[b_addr] <= b_write;
+            else b_data <= alternate[b_addr];
+        end
+    end
 
     integer i;
     always @(posedge clk) begin
         if (rst || clear || start) begin
-            state <= start && !rst && !clear ? (empty ? PAD : ABSORB) : IDLE;
+            state <= SCRUB;
+            lane <= 0; column <= 0; position <= 0; round <= 0; theta <= 0;
+            restart <= start && !rst && !clear;
+            empty_request <= empty;
             after_round <= TO_ABSORB;
-            position <= 0;
-            round <= 0;
             case (mode)
                 0: rate <= 136;
                 1: rate <= 72;
@@ -94,62 +175,88 @@ module keccak_sponge (
                 3: rate <= 136;
             endcase
             suffix <= mode[1] ? 8'h1f : 8'h06;
-            for (i = 0; i < 25; i = i + 1)
-                lanes[i] <= 0;
-            for (i = 0; i < 5; i = i + 1)
-                delta[i] <= 0;
+            for (i = 0; i < 5; i = i + 1) begin
+                parity[i] <= 0;
+                row_values[i] <= 0;
+            end
         end else begin
             case (state)
-                ABSORB: if (in_valid) begin
-                    for (i = 0; i < 25; i = i + 1)
-                        if (lane_index == i)
-                            lanes[i] <= lanes[i] ^ input_mask;
+                SCRUB: begin
+                    if (lane == 24) begin
+                        lane <= 0;
+                        state <= restart ? (empty_request ? PAD_READ : ABSORB_READ) : IDLE;
+                        restart <= 0;
+                    end else lane <= lane + 1'b1;
+                end
+                ABSORB_READ: state <= ABSORB_BYTE;
+                ABSORB_BYTE: if (in_valid) begin
                     if (position == rate - 1'b1) begin
                         position <= 0;
                         after_round <= in_last ? TO_PAD : TO_ABSORB;
-                        state <= THETA;
+                        state <= PARITY_READ;
                     end else begin
                         position <= position + 1'b1;
-                        if (in_last) state <= PAD;
+                        state <= in_last ? PAD_READ : ABSORB_READ;
                     end
                 end
-                PAD: begin
-                    for (i = 0; i < 25; i = i + 1)
-                        if (lane_index == i || final_lane == i)
-                            lanes[i] <= lanes[i] ^ (lane_index == i ? suffix_mask : 64'b0) ^
-                                        (final_lane == i ? 64'h8000000000000000 : 64'b0);
+                PAD_READ: state <= PAD_WRITE;
+                PAD_WRITE: state <= FINAL_READ;
+                FINAL_READ: state <= FINAL_WRITE;
+                FINAL_WRITE: begin
                     position <= 0;
                     after_round <= TO_SQUEEZE;
-                    state <= THETA;
+                    state <= PARITY_READ;
                 end
-                THETA: begin
-                    for (i = 0; i < 5; i = i + 1)
-                        delta[i] <= parity[(i+4)%5] ^ {parity[(i+1)%5][62:0], parity[(i+1)%5][63]};
-                    state <= MIX;
+                PARITY_READ: state <= PARITY_ACCUM;
+                PARITY_ACCUM: begin
+                    parity[column] <= lane < 5 ? a_data : parity[column] ^ a_data;
+                    lane <= lane == 24 ? 0 : lane + 1'b1;
+                    column <= next_col;
+                    state <= lane == 24 ? RHO_READ : PARITY_READ;
                 end
-                MIX: begin
-                    lanes[0] <= mixed[0] ^ round_constant(round);
-                    for (i = 1; i < 25; i = i + 1)
-                        lanes[i] <= mixed[i];
-                    if (round == 23) begin
-                        round <= 0;
-                        case (after_round)
-                            TO_ABSORB: state <= ABSORB;
-                            TO_PAD: state <= PAD;
-                            default: state <= SQUEEZE;
-                        endcase
-                    end else begin
-                        round <= round + 1'b1;
-                        state <= THETA;
-                    end
+                RHO_READ: state <= RHO_DELTA;
+                RHO_DELTA: begin
+                    theta <= a_data ^ parity[prev_col] ^ {next_parity[62:0], next_parity[63]};
+                    state <= RHO_ROTATE;
                 end
-                SQUEEZE: if (out_ready) begin
+                RHO_ROTATE: begin
+                    lane <= lane == 24 ? 0 : lane + 1'b1;
+                    column <= next_col;
+                    state <= lane == 24 ? CHI_READ : RHO_READ;
+                end
+                CHI_READ: state <= CHI_LATCH;
+                CHI_LATCH: begin
+                    row_values[column] <= b_data;
+                    lane <= column == 4 ? lane - 5'd4 : lane + 1'b1;
+                    column <= next_col;
+                    state <= column == 4 ? CHI_WRITE : CHI_READ;
+                end
+                CHI_WRITE: begin
+                    lane <= lane == 24 ? 0 : lane + 1'b1;
+                    column <= next_col;
+                    if (lane == 24) begin
+                        if (round == 23) begin
+                            round <= 0;
+                            case (after_round)
+                                TO_ABSORB: state <= ABSORB_READ;
+                                TO_PAD: state <= PAD_READ;
+                                default: state <= OUT_READ;
+                            endcase
+                        end else begin
+                            round <= round + 1'b1;
+                            state <= PARITY_READ;
+                        end
+                    end else if (column == 4) state <= CHI_READ;
+                end
+                OUT_READ: state <= OUT_BYTE;
+                OUT_BYTE: if (out_ready) begin
                     if (position == rate - 1'b1) begin
                         position <= 0;
                         after_round <= TO_SQUEEZE;
-                        state <= THETA;
+                        state <= PARITY_READ;
                     end else begin
                         position <= position + 1'b1;
+                        state <= OUT_READ;
                     end
                 end
                 default: ;

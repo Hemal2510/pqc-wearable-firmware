@@ -126,7 +126,7 @@ module warm_encap (
                 end
                 G_SQUEEZE: if (out_valid) begin
                     if (index >= 32)
-                        seed[{index[4:0],3'b0} +: 8] <= sponge_byte;
+                        seed <= {sponge_byte, seed[255:8]};
                     if (index == 63) begin
                         nonce <= 0;
                         state <= NOISE_START;

@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory)][string]$Evidence,
     [Parameter(Mandatory)][string]$MatrixRoute,
     [string]$FullRoute,
+    [switch]$AppendFull,
     [string]$DfuSuffix = 'dfu-suffix.exe'
 )
 
@@ -20,6 +21,11 @@ function Copy-Mcu($profile, $destination) {
 }
 
 function Copy-Fpga($route, $destination) {
+    $timing = Get-Content -LiteralPath "$route/timing.json" -Raw | ConvertFrom-Json
+    $constrained = @($timing.fmax.PSObject.Properties | Where-Object { $_.Value.constraint -eq 24 })
+    if ($constrained.Count -ne 1 -or $constrained[0].Value.achieved -lt 24) {
+        throw "The $route image has not passed the 24 MHz fabric constraint."
+    }
     Copy-Item -LiteralPath "$route/ntt_top.bit", "$route/ntt_top.lpf", "$route/timing.json",
         "$route/tools.json", "$route/nextpnr.log", "$route/yosys.log" -Destination $destination
     Copy-Item -LiteralPath "$route/ntt_top.bit" -Destination "$destination/orangecrab.dfu"
@@ -27,10 +33,16 @@ function Copy-Fpga($route, $destination) {
     if ($LASTEXITCODE -ne 0) { throw "Could not add the OrangeCrab DFU suffix" }
 }
 
-if (Test-Path -LiteralPath $package) {
+if ($AppendFull -and (!$FullRoute -or !(Test-Path -LiteralPath "$package/SHA256SUMS.txt"))) {
+    throw "Appending B5 requires an existing flash package and the qualified full route."
+}
+if ($AppendFull -and (Test-Path -LiteralPath "$package/B5")) {
+    throw "The flash package already contains B5."
+}
+if (!$AppendFull -and (Test-Path -LiteralPath $package)) {
     throw "The flash package already exists. Use a fresh evidence package directory."
 }
-foreach ($profile in @('B0','B1-size','B1-speed','B2','B3','B4')) {
+foreach ($profile in @('B0','B1-size','B1-speed','B2','B3','B4') | Where-Object { !$AppendFull }) {
     New-Item -ItemType Directory -Force "$package/$profile" | Out-Null
     if ($profile -eq 'B0') {
         Copy-Item -LiteralPath "$evidenceRoot/B0/mcu-exp7-4mhz-async.hex" -Destination "$package/B0/merged.hex"
@@ -44,10 +56,10 @@ foreach ($profile in @('B0','B1-size','B1-speed','B2','B3','B4')) {
         Copy-Mcu $profile "$package/$profile"
     }
 }
-foreach ($file in @('orangecrab.dfu','ntt_top.bit','timing.json','nextpnr.log')) {
+foreach ($file in @('orangecrab.dfu','ntt_top.bit','timing.json','nextpnr.log') | Where-Object { !$AppendFull }) {
     Copy-Item -LiteralPath "$package/B0/$file" -Destination "$package/B2"
 }
-foreach ($profile in @('B3','B4')) {
+foreach ($profile in @('B3','B4') | Where-Object { !$AppendFull }) {
     Copy-Fpga $matrix "$package/$profile"
 }
 if ($FullRoute) {
@@ -57,8 +69,9 @@ if ($FullRoute) {
     Copy-Fpga $full "$package/B5"
 }
 
-Copy-Item -LiteralPath "$project/docs/fpga-resident-protocol.md", "$project/docs/fpga-resident-benchmark.md" -Destination $package
-Get-ChildItem -LiteralPath $package -File -Recurse | Sort-Object FullName | ForEach-Object {
+Copy-Item -LiteralPath "$project/docs/fpga-resident-protocol.md", "$project/docs/fpga-resident-benchmark.md",
+    "$project/docs/fpga-resident-implementation.md" -Destination $package
+Get-ChildItem -LiteralPath $package -File -Recurse | Where-Object { $_.FullName -ne "$package/SHA256SUMS.txt".Replace('/','\') } | Sort-Object FullName | ForEach-Object {
     $relative = $_.FullName.Substring($package.Length + 1).Replace('\','/')
     "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant(), $relative
 } | Set-Content -Encoding ascii "$package/SHA256SUMS.txt"

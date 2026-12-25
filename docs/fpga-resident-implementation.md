@@ -41,8 +41,20 @@ Wire and frame counts below include fixed framing and the minimum status count w
 | B3 encapsulation or B4 cold | 7,296 | 7,539 / 38 | 15.078 | 1.364 |
 | B4 warm encapsulation | 2,688 | 2,775 / 14 | 5.550 | 1.364 |
 | B5 cold-cache add-on | 4,640 | 4,806 / 26 | 9.612 | 0 |
-| B5 warm encapsulation | 1,152 | 1,178 / 5 | 2.356 | 2.092 |
+| B5 warm encapsulation | 1,152 | 1,178 / 5 | 2.356 | 3.700 |
 
-B3 has little opportunity to beat the cached MCU because it spends about 15.1 ms on link serialization before MCU work. For B4 warm, 5.55 ms wire plus 1.36 ms BUSY is approximately 6.9 ms, before RNG, hashing, noise, packing, dispatch and cleanup. B5 warm starts at approximately 4.45 ms from wire and BUSY combined. An illustrative 0.5–2.0 ms for MCU and protocol costs gives about 4.9–6.5 ms, prior to external scheduling variation. The cold FPGA upload adds at least 9.6 ms, separate from the MCU matrix preparation. The optimized MCU time and the FPGA break-even reporting frequency require the physical measurements. No measured improvement is claimed.
+B3 has little opportunity to beat the cached MCU because it spends about 15.1 ms on link serialization before MCU work. For B4 warm, 5.55 ms wire plus 1.36 ms BUSY is approximately 6.9 ms, before RNG, hashing, noise, packing, dispatch and cleanup. B5 warm starts at approximately 6.06 ms from wire and BUSY combined. An illustrative 0.5–2.0 ms for MCU and protocol costs gives about 6.6–8.1 ms, prior to external scheduling variation. The cold FPGA upload adds at least 9.6 ms, separate from the MCU matrix preparation. The optimized MCU time and the FPGA break-even reporting frequency require the physical measurements. No measured improvement is claimed.
 
 The link is within the trusted research boundary. The server key import validates canonical encoding and caches public data only. In the wearable application, initial pairing remains its existing trust-on-first-use flow. The public-cache benchmark does not simulate an authenticated installation, radio traffic, or live key replacement. The FPGA does not independently identify the server. B5 retains no decapsulation key and performs no key generation or decapsulation. The command boundary deliberately keeps the device RNG and policy on the MCU.
+
+## Routed resources and artifacts
+
+| Profile | Packed COMB | FF | EBR | DSP | Final core timing |
+|---|---:|---:|---:|---:|---|
+| B0 and B2, archived CS11 protocol 1 | 2,629 | 672 | 2 | 21 | 30.07 MHz at a 24 MHz constraint |
+| B3 and B4, release CS11 protocol 2 | 3,555 | 792 | 6 | 21 | 28.09 MHz at a 24 MHz constraint |
+| B5, release CS11 protocol 3 | 10,035 | 3,208 | 8 | 21 | 26.41 MHz at a 24 MHz constraint |
+
+For B0/B2 use the exact archived protocol-1 CS11 design. B1 requires only the nRF5340 app and network images. Each packaged profile carries its compatible MCU files under the same directory, with the FPGA raw bitstream and suffixed DFU where applicable. The package manifest is the source of exact firmware and FPGA hashes. The 48 MHz oscillator and internal 24 MHz constraints are distinct from external SPI timing. [Ordered bench procedure](fpga-resident-benchmark.md)
+
+B5 uses a shared 64-bit Keccak lane datapath. The release simulation logged 88,808 warm BUSY cycles at 24 MHz. The wider permutation candidates were stopped during routing after congestion persisted. The release passed routing and was packaged for physical qualification.
