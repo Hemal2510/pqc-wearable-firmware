@@ -1,5 +1,6 @@
 """Run the checked-in RTL regressions in an isolated build directory."""
 import argparse
+import hashlib
 import re
 import shutil
 import subprocess
@@ -21,6 +22,7 @@ def main():
     parser.add_argument("--exhaustive-barrett", action="store_true")
     parser.add_argument("--pipeline", action="store_true")
     parser.add_argument("--fabric-mhz", type=int, choices=(12, 24), default=12)
+    parser.add_argument("--acvp-encap", type=Path)
     parser.add_argument("benches", nargs="*", help="Optional testbench file stems")
     options = parser.parse_args()
     build = options.build.resolve()
@@ -30,8 +32,20 @@ def main():
                     build / "controller_vectors.txt")
     write_vectors(build / "resident_poly.txt")
     write_inverse_vectors(build / "inverse_poly.txt")
+    with (build / "keccak_fips202.hex").open("w", encoding="ascii") as stream:
+        for algorithm, rate in ((hashlib.sha3_256, 136), (hashlib.sha3_512, 72),
+                                (hashlib.shake_128, 168), (hashlib.shake_256, 136)):
+            for length in (0, rate, 1184):
+                sponge = algorithm(bytes((137 * i + 23) & 255 for i in range(length)))
+                digest = sponge.digest() if sponge.digest_size else sponge.digest(232)
+                stream.writelines(f"{byte:02x}\n" for byte in digest)
     rtl = sorted((FPGA / "rtl").rglob("*.v"))
     benches = sorted((FPGA / "tb").rglob("tb_*.v"))
+    if options.acvp_encap:
+        run([sys.executable, str(FPGA / "scripts/matrix_acvp.py"),
+             str(options.acvp_encap.resolve()), str(build / "matrix_acvp.hex")], build)
+    else:
+        benches = [bench for bench in benches if bench.stem not in {"tb_matrix_acvp", "tb_full_acvp"}]
     if options.benches:
         benches = [bench for bench in benches if bench.stem in options.benches]
         if {bench.stem for bench in benches} != set(options.benches):

@@ -58,6 +58,8 @@ static void log_operation(unsigned int trial, bool hw, const char *phase, fpga_t
                 bridge.wait_ns / 1000, bridge.readback_ns / 1000,
                 (hook.post_ns + bridge.decode_ns) / 1000,
                 bridge.cleanup_ns / 1000, bridge.spi_ns / 1000);
+        LOG_INF("FPGA load_ack_us=%llu commit_wipe_us=%llu",
+                bridge.load_ack_ns / 1000, bridge.commit_ns / 1000);
         LOG_INF("FPGA bytes=%llu frames=%u polls=%u operations=%u errors=%u recoveries=%u retries=0",
                 bridge.bytes, bridge.frames, bridge.status_frames, bridge.completed,
                 bridge.errors, bridge.recoveries);

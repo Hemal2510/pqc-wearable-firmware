@@ -2,6 +2,25 @@ mainmenu "PQC Wearable FPGA Firmware"
 
 source "Kconfig.zephyr"
 
+config WEARABLE_MLKEM_PUBLIC_CACHE
+    bool "Cache the decoded and expanded pinned ML-KEM public key"
+
+config WEARABLE_MLKEM_CACHE_BENCH
+    bool "Benchmark cold and warm ML-KEM on the MCU without an FPGA"
+    depends on WEARABLE_MLKEM_PUBLIC_CACHE && !WEARABLE_FPGA_BENCH
+
+config WEARABLE_FPGA_MATRIX_BENCH
+    bool "Accelerate the encapsulation polynomial expressions on the FPGA"
+    depends on WEARABLE_MLKEM_CACHE_BENCH
+
+config WEARABLE_FPGA_MATRIX_RETAIN
+    bool "Retain public operands across matrix jobs"
+    depends on WEARABLE_FPGA_MATRIX_BENCH
+
+config WEARABLE_FPGA_FULL_ENCAP
+    bool "Use the FPGA's complete warm ML-KEM-768 encapsulation command"
+    depends on WEARABLE_FPGA_MATRIX_RETAIN
+
 config WEARABLE_FPGA_BENCH
     bool "Boot into the FPGA diagnostics and ML-KEM benchmark"
     default y

@@ -14,9 +14,6 @@
 
 LOG_MODULE_REGISTER(fpga_mlkem_hook, LOG_LEVEL_INF);
 
-#define HK_Q     3329
-#define HK_MONT  2285
-
 static atomic_t fpga_enabled;
 uint32_t g_fpga_ntt_calls;
 uint32_t g_fpga_intt_calls;
@@ -25,7 +22,6 @@ uint32_t g_fpga_dot_calls;
 
 static K_MUTEX_DEFINE(hk_lock);
 static struct fpga_hook_time times;
-static uint16_t hk_in[NTT_N];
 static uint16_t hk_out[NTT_N];
 
 void fpga_mlkem_set_enabled(int on)
@@ -35,8 +31,18 @@ void fpga_mlkem_set_enabled(int on)
 
 int fpga_mlkem_enabled(void)
 {
+    if (IS_ENABLED(CONFIG_WEARABLE_FPGA_MATRIX_BENCH)) {
+        return 0;
+    }
     return atomic_get(&fpga_enabled) != 0;
 }
+
+#ifdef CONFIG_WEARABLE_FPGA_MATRIX_BENCH
+int fpga_mlkem_matrix_enabled(void)
+{
+    return atomic_get(&fpga_enabled) != 0;
+}
+#endif
 
 struct fpga_hook_time fpga_mlkem_get_time(void)
 {
@@ -53,71 +59,35 @@ void fpga_mlkem_reset_time(void)
     k_mutex_unlock(&hk_lock);
 }
 
-static int run_fpga(const int16_t *r, bool inverse)
+/* Return 0 when r is replaced. On failure wolfSSL still owns the original r. */
+static int transform(int16_t *r, bool inverse)
 {
-    fpga_timestamp_t begin = fpga_now();
-
-    for (int i = 0; i < NTT_N; i++) {
-        int32_t v = (int32_t)r[i] % HK_Q;
-        if (v < 0) {
-            v += HK_Q;
-        }
-        hk_in[i] = (uint16_t)v;
-    }
-
-    times.prepare_ns += fpga_elapsed_ns(begin);
-    return fpga_transform_poly(hk_in, hk_out, inverse ? FPGA_INVERSE : FPGA_FORWARD);
-}
-
-/* Return 0 = r replaced with result, non-zero = r untouched, use software */
-int fpga_mlkem_ntt(int16_t *r)
-{
-    int ret;
-
     fpga_timestamp_t begin = fpga_now();
     k_mutex_lock(&hk_lock, K_FOREVER);
-    ret = run_fpga(r, 0);
-    fpga_timestamp_t post = fpga_now();
+    int ret = fpga_transform_wolfssl(r, inverse);
     if (ret == 0) {
-        for (int i = 0; i < NTT_N; i++) {
-            r[i] = (int16_t)hk_out[i];
+        if (inverse) {
+            g_fpga_intt_calls++;
+        } else {
+            g_fpga_ntt_calls++;
         }
-        g_fpga_ntt_calls++;
     } else {
         g_fpga_fallbacks++;
-        LOG_WRN("FPGA NTT failed (%d), software fallback", ret);
+        LOG_WRN("FPGA transform failed (%d), software fallback", ret);
     }
-    fpga_clear(hk_in, sizeof(hk_in));
-    fpga_clear(hk_out, sizeof(hk_out));
-    times.post_ns += fpga_elapsed_ns(post);
     times.total_ns += fpga_elapsed_ns(begin);
     k_mutex_unlock(&hk_lock);
     return ret;
+}
+
+int fpga_mlkem_ntt(int16_t *r)
+{
+    return transform(r, false);
 }
 
 int fpga_mlkem_invntt(int16_t *r)
 {
-    int ret;
-
-    fpga_timestamp_t begin = fpga_now();
-    k_mutex_lock(&hk_lock, K_FOREVER);
-    ret = run_fpga(r, 1);
-    fpga_timestamp_t post = fpga_now();
-    if (ret == 0) {
-        for (int i = 0; i < NTT_N; i++) {
-            r[i] = (int16_t)(((uint32_t)hk_out[i] * HK_MONT) % HK_Q);
-        }
-        g_fpga_intt_calls++;
-    } else {
-        g_fpga_fallbacks++;
-        LOG_WRN("FPGA INTT failed (%d), software fallback", ret);
-    }
-    fpga_clear(hk_in, sizeof(hk_in));
-    fpga_clear(hk_out, sizeof(hk_out));
-    times.post_ns += fpga_elapsed_ns(post);
-    times.total_ns += fpga_elapsed_ns(begin);
-    k_mutex_unlock(&hk_lock);
-    return ret;
+    return transform(r, true);
 }
 
 int fpga_mlkem_dot_inv(int16_t *r, const int16_t *a, const int16_t *b)

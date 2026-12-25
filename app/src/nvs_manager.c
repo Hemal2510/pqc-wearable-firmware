@@ -258,6 +258,9 @@ int nvs_manager_load_server_pk(uint8_t *pk,
         return ret;
     }
 
+    if ((size_t)ret != len) {
+        return -EBADMSG;
+    }
     LOG_INF("Server public key loaded (%d bytes)", len);
     return 0;
 }

@@ -35,6 +35,12 @@ static uint8_t server_pk[WC_ML_KEM_768_PUBLIC_KEY_SIZE];
 static uint32_t device_id;
 static uint32_t seq_number;
 static bool     server_pk_loaded = false;   /* true = paired (server key pinned) */
+#ifdef CONFIG_WEARABLE_MLKEM_PUBLIC_CACHE
+#include "mlkem_public_cache.h"
+static K_MUTEX_DEFINE(server_key_lock);
+static MlKemKey server_key_cache;
+static bool server_key_cache_ready;
+#endif
 
 /* ─── Small helpers ──────────────────────── */
 static void secure_zero(void *p, size_t n)
@@ -248,6 +254,14 @@ static void load_pinned_server_pk(void)
     {
         memcpy(server_pk, tmp, sizeof(tmp));
         server_pk_loaded = true;
+#ifdef CONFIG_WEARABLE_MLKEM_PUBLIC_CACHE
+        ret = wearable_mlkem_import_public(&server_key_cache, tmp, 1);
+        if (ret != 0) {
+            LOG_ERR("Stored server key could not be prepared (%d)", ret);
+        } else {
+            server_key_cache_ready = true;
+        }
+#endif
         LOG_INF("PAIRED: server key loaded from flash (fp 0x%08x)",
                 pk_fp(tmp, sizeof(tmp)));
     }
@@ -296,10 +310,9 @@ int crypto_manager_init(void)
 }
 
 /* ─── Set Server Public Key (trust on first use) ─── */
-int crypto_manager_set_server_pk(const uint8_t *pk,
-                                 size_t         len)
+static int set_server_pk_locked(const uint8_t *pk, size_t len)
 {
-    if (len != KYBER768_PUBLIC_KEY_SIZE)
+    if (!pk || len != KYBER768_PUBLIC_KEY_SIZE || is_all_zero(pk, len))
     {
         LOG_ERR("Invalid server PK size: %d", (int)len);
         return -EINVAL;
@@ -320,23 +333,58 @@ int crypto_manager_set_server_pk(const uint8_t *pk,
         return -EPERM;
     }
 
+#ifdef CONFIG_WEARABLE_MLKEM_PUBLIC_CACHE
+    int ret = wearable_mlkem_import_public(&server_key_cache, pk, 1);
+    if (ret) {
+        return ret;
+    }
+    ret = nvs_manager_save_server_pk(pk, len);
+    if (ret) {
+        wc_MlKemKey_Free(&server_key_cache);
+        return ret;
+    }
+    server_key_cache_ready = true;
+#else
+    int ret = nvs_manager_save_server_pk(pk, len);
+    if (ret) {
+        return ret;
+    }
+#endif
     memcpy(server_pk, pk, len);
     server_pk_loaded = true;
-    nvs_manager_save_server_pk(pk, len);
 
     LOG_INF("PAIRED: pinned server public key (fp 0x%08x)",
             pk_fp(pk, len));
     return 0;
 }
 
+int crypto_manager_set_server_pk(const uint8_t *pk, size_t len)
+{
+#ifdef CONFIG_WEARABLE_MLKEM_PUBLIC_CACHE
+    k_mutex_lock(&server_key_lock, K_FOREVER);
+#endif
+    int ret = set_server_pk_locked(pk, len);
+#ifdef CONFIG_WEARABLE_MLKEM_PUBLIC_CACHE
+    k_mutex_unlock(&server_key_lock);
+#endif
+    return ret;
+}
+
 bool crypto_manager_has_server_pk(void)
 {
+#ifdef CONFIG_WEARABLE_MLKEM_PUBLIC_CACHE
+    k_mutex_lock(&server_key_lock, K_FOREVER);
+    bool loaded = server_pk_loaded;
+    k_mutex_unlock(&server_key_lock);
+    return loaded;
+#else
     return server_pk_loaded;
+#endif
 }
 
 bool crypto_manager_is_paired(void)
 {
-    return server_pk_loaded;
+    return crypto_manager_has_server_pk();
 }
 
 /* Clear the pairing: an all-zero stored key means "not paired" */
@@ -344,12 +392,26 @@ int crypto_manager_unpair(void)
 {
     static const uint8_t zeros[KYBER768_PUBLIC_KEY_SIZE];
 
-    secure_zero(server_pk, sizeof(server_pk));
-    server_pk_loaded = false;
-    nvs_manager_save_server_pk(zeros, sizeof(zeros));
+#ifdef CONFIG_WEARABLE_MLKEM_PUBLIC_CACHE
+    k_mutex_lock(&server_key_lock, K_FOREVER);
+#endif
+    int ret = nvs_manager_save_server_pk(zeros, sizeof(zeros));
+    if (ret == 0) {
+#ifdef CONFIG_WEARABLE_MLKEM_PUBLIC_CACHE
+        if (server_key_cache_ready) {
+            wc_MlKemKey_Free(&server_key_cache);
+            server_key_cache_ready = false;
+        }
+#endif
+        secure_zero(server_pk, sizeof(server_pk));
+        server_pk_loaded = false;
+        LOG_INF("Pairing cleared. The next server key received will be pinned");
+    }
+#ifdef CONFIG_WEARABLE_MLKEM_PUBLIC_CACHE
+    k_mutex_unlock(&server_key_lock);
+#endif
 
-    LOG_WRN("Pairing cleared: the next server key received will be pinned");
-    return 0;
+    return ret;
 }
 
 /* ─── Get Device Public Key ──────────────── */
@@ -392,6 +454,24 @@ int crypto_manager_encrypt_sensor_data(
     uint8_t nonce[12];
     uint8_t plain[16];
     uint8_t aad[12];
+#ifdef CONFIG_WEARABLE_MLKEM_PUBLIC_CACHE
+    k_mutex_lock(&server_key_lock, K_FOREVER);
+    if (!server_pk_loaded) {
+        k_mutex_unlock(&server_key_lock);
+        return -EACCES;
+    }
+    crypto_status = CRYPTO_PROCESSING;
+    ret = 0;
+    if (!server_key_cache_ready) {
+        ret = wearable_mlkem_import_public(&server_key_cache, server_pk, 1);
+        server_key_cache_ready = ret == 0;
+    }
+    if (!ret) {
+        ret = wc_MlKemKey_Encapsulate(&server_key_cache, packet->ciphertext,
+                                     shared_secret, &rng);
+    }
+    k_mutex_unlock(&server_key_lock);
+#else
     MlKemKey server_key;
 
     if (!server_pk_loaded)
@@ -427,6 +507,7 @@ int crypto_manager_encrypt_sensor_data(
                                   shared_secret,
                                   &rng);
     wc_MlKemKey_Free(&server_key);
+#endif
 
     if (ret != 0)
     {

@@ -5,6 +5,7 @@
 
 void fpga_mlkem_set_enabled(int on);
 int fpga_mlkem_enabled(void);
+int fpga_mlkem_matrix_enabled(void);
 struct fpga_hook_time {
     uint64_t total_ns, prepare_ns, post_ns;
 };

@@ -16,6 +16,11 @@ def main():
     parser.add_argument("--pipeline", action="store_true")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--synth-only", action="store_true")
+    parser.add_argument("--matrix", action="store_true")
+    parser.add_argument("--full-encap", action="store_true")
+    parser.add_argument("--skip-autoname", action="store_true",
+                        help="Skip cosmetic internal cell renaming in large builds")
+    parser.add_argument("--cs-site", choices=("M18", "A8"), default="M18")
     options = parser.parse_args()
     output = options.out.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -26,10 +31,16 @@ def main():
         staged.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, staged)
     inputs = " ".join(source.relative_to(ROOT / "fpga").as_posix() for source in sources)
+    synthesis = ('synth_ecp5 -top ntt_top -run begin:check\n'
+                 'hierarchy -check\nstat\ncheck -noinit\n'
+                 'blackbox =A:whitebox\nwrite_json ntt_top.json\n'
+                 if options.skip_autoname else 'synth_ecp5 -top ntt_top -json ntt_top.json\n')
     script.write_text(f'read_verilog -I rtl {inputs}\n'
                       f'chparam -set CLK_DIV_BIT {1 if options.fabric_mhz == 12 else 0} '
-                      f'-set PIPELINED {int(options.pipeline)} ntt_top\n'
-                      'synth_ecp5 -top ntt_top -json ntt_top.json\n')
+                      f'-set PIPELINED {int(options.pipeline)} '
+                      f'-set MATRIX {int(options.matrix or options.full_encap)} '
+                      f'-set FULL {int(options.full_encap)} ntt_top\n'
+                      + synthesis)
     versions = {}
     for tool, flag in (("yosys", "-V"), ("nextpnr-ecp5", "--version"), ("ecppack", "--version")):
         result = subprocess.run([tool, flag], capture_output=True, text=True, check=True)
@@ -39,7 +50,12 @@ def main():
                    cwd=output, check=True)
     if options.synth_only:
         return
-    constraints = ROOT / "fpga/tests/orangecrab-ntt-top/ntt_top_diag.pcf"
+    source_constraints = ROOT / "fpga/tests/orangecrab-ntt-top/ntt_top_diag.pcf"
+    constraints = output / "ntt_top.lpf"
+    constraints.write_text(source_constraints.read_text().replace(
+        'LOCATE COMP "cs_n" SITE "M18";',
+        f'LOCATE COMP "cs_n" SITE "{options.cs_site}";',
+    ))
     subprocess.run(["nextpnr-ecp5", "--25k", "--package", "CSFBGA285", "--speed", "6",
                     "--json", "ntt_top.json", "--lpf", constraints, "--freq", str(options.fabric_mhz),
                     "--router", "router2", "--seed", str(options.seed), "--log", "nextpnr.log",

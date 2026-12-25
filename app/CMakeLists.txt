@@ -45,6 +45,25 @@ target_compile_definitions(app PRIVATE
 # Include directories
 target_compile_definitions_ifdef(CONFIG_WEARABLE_FPGA_FUSED_DEC app PRIVATE USE_FPGA_POLY_DOT)
 
+set(mlkem_api_source "${WOLFSSL_DIR}/wolfcrypt/src/wc_mlkem.c")
+if(CONFIG_WEARABLE_MLKEM_PUBLIC_CACHE)
+    set(mlkem_api_stage "${CMAKE_CURRENT_BINARY_DIR}/wolfssl-api")
+    set(mlkem_api_output "${mlkem_api_stage}/wolfcrypt/src/wc_mlkem.c")
+    set(mlkem_api_patch "${CMAKE_CURRENT_SOURCE_DIR}/../patches/wc_mlkem_public_cache.patch")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${mlkem_api_patch}")
+    configure_file("${mlkem_api_source}" "${mlkem_api_output}" COPYONLY)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}"
+                "${GIT_EXECUTABLE}" apply --whitespace=nowarn "${mlkem_api_patch}"
+        WORKING_DIRECTORY "${mlkem_api_stage}"
+        COMMAND_ERROR_IS_FATAL ANY
+    )
+    target_compile_definitions(app PRIVATE WEARABLE_MLKEM_PUBLIC_CACHE WOLFSSL_MLKEM_CACHE_A)
+    target_sources(app PRIVATE src/mlkem_public_cache.c)
+    set(mlkem_api_source "${mlkem_api_output}")
+endif()
+target_sources_ifdef(CONFIG_WEARABLE_MLKEM_CACHE_BENCH app PRIVATE src/mlkem_cache_bench.c)
+
 target_include_directories(app PRIVATE
     include
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -99,7 +118,7 @@ target_sources(app PRIVATE
     ${WOLFSSL_DIR}/wolfcrypt/src/hash.c
 
     "${hook_output}"
-    ${WOLFSSL_DIR}/wolfcrypt/src/wc_mlkem.c
+    "${mlkem_api_source}"
 
     ${WOLFSSL_DIR}/wolfcrypt/src/wc_mldsa.c
 

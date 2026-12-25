@@ -5,28 +5,28 @@
 //  * busy_o output
 //  * start_inv_i runs the inverse NTT (FIPS 203 Alg. 10) followed by a pass that
 //    multiplies every coefficient by 128^-1 mod q = 3303
-module controller #(parameter integer PIPELINED = 0) (
+module controller #(parameter integer PIPELINED = 0, SLOT_BITS = 2, SLOTS = 4) (
     input  wire                        clk,
     input  wire                        rst,
 
     input  wire                        start_i,       // forward NTT
-    input  wire [1:0]                  start_slot,
+    input  wire [SLOT_BITS-1:0]                  start_slot,
     input  wire                        start_poly_i,
     input  wire [7:0]                  poly_op,
-    input  wire [1:0]                  poly_lhs, poly_rhs,
+    input  wire [SLOT_BITS-1:0]                  poly_lhs, poly_rhs,
     input  wire                        start_inv_i,   // inverse NTT (+ scaling)
     output reg                         done_o,
     output wire                        busy_o,
 
     input  wire                        ext_we,
-    input  wire [9:0]                  ext_addr,
+    input  wire [SLOT_BITS+7:0]                  ext_addr,
     input  wire [15:0]                 ext_wdata,
     output wire [15:0]                 ext_rdata
 );
 
     localparam [`COEFF_WIDTH-1:0] INV_N = 12'd3303;   // 128^-1 mod 3329
 
-    reg [1:0] active_slot;
+    reg [SLOT_BITS-1:0] active_slot;
     reg  ag_start_r;
     reg  ag_advance_r;
     reg  inv_r;
@@ -66,14 +66,14 @@ module controller #(parameter integer PIPELINED = 0) (
     localparam S_POLY_GAMMA  = 4'd12;
     localparam S_POLY_FINAL  = 4'd13;
     reg [3:0] state_r;
-    reg [1:0] lhs_slot, rhs_slot;
+    reg [SLOT_BITS-1:0] lhs_slot, rhs_slot;
     reg [7:0] active_op;
     reg [6:0] pair;
     reg [11:0] operand_a0, operand_a1, product0, product1;
 
     wire poly_cycle = ((state_r >= S_POLY_A) && (state_r <= S_POLY_STORE)) ||
                       (state_r >= S_POLY_REDUCE);
-    wire [1:0] pair_slot = state_r == S_POLY_A ? lhs_slot :
+    wire [SLOT_BITS-1:0] pair_slot = state_r == S_POLY_A ? lhs_slot :
                            state_r == S_POLY_B ? rhs_slot : active_slot;
     wire [11:0] gamma, mul0, mul1, sum0, sum1, mac0, mac1;
 
@@ -135,17 +135,17 @@ module controller #(parameter integer PIPELINED = 0) (
     wire [15:0] internal_wdata_a = {4'd0, pair_store ? (active_op == 5 ? mac0 : product0) : bf_a_out};
     wire [15:0] internal_wdata_b = {4'd0, pair_store ? (active_op == 5 ? mac1 : product1) : bf_b_out};
 
-    wire [9:0] compute_addr_a = poly_cycle ? {pair_slot, pair, 1'b0} :
+    wire [SLOT_BITS+7:0] compute_addr_a = poly_cycle ? {pair_slot, pair, 1'b0} :
                                             {active_slot, ram_addr_a_internal};
-    wire [9:0] compute_addr_b = poly_cycle ? {pair_slot, pair, 1'b1} :
+    wire [SLOT_BITS+7:0] compute_addr_b = poly_cycle ? {pair_slot, pair, 1'b1} :
                                             {active_slot, ram_addr_b_internal};
-    wire [9:0] ram_addr_a_mux = ext_access_allowed ? ext_addr : compute_addr_a;
+    wire [SLOT_BITS+7:0] ram_addr_a_mux = ext_access_allowed ? ext_addr : compute_addr_a;
     wire                   ram_we_a_mux    = ext_access_allowed ? ext_we     : internal_we_a;
     wire [15:0]            ram_wdata_a_mux = ext_access_allowed ? ext_wdata  : internal_wdata_a;
 
     assign ext_rdata = ram_rdata_a;
 
-    coeff_banked_ram ram_inst (
+    coeff_banked_ram #(.SLOT_BITS(SLOT_BITS), .SLOTS(SLOTS)) ram_inst (
         .clk(clk),
         .addr_a(ram_addr_a_mux), .we_a(ram_we_a_mux), .wdata_a(ram_wdata_a_mux), .rdata_a(ram_rdata_a),
         .addr_b(compute_addr_b), .we_b(internal_we_b), .wdata_b(internal_wdata_b), .rdata_b(ram_rdata_b)

@@ -37,6 +37,10 @@ LOG_MODULE_REGISTER(main_module, LOG_LEVEL_INF);
  */
 #define FPGA_BRINGUP IS_ENABLED(CONFIG_WEARABLE_FPGA_BENCH)
 
+#ifdef CONFIG_WEARABLE_MLKEM_CACHE_BENCH
+void mlkem_cache_bench(void);
+#endif
+
 #if SENSOR_BRINGUP
 static void sensor_bringup_init(void)
 {
@@ -222,6 +226,24 @@ int main(void)
     if (fpga_timing_init()) {
         LOG_WRN("FPGA TIMER2 unavailable; using the Zephyr system counter");
     }
+
+#ifdef CONFIG_WEARABLE_MLKEM_CACHE_BENCH
+    if (IS_ENABLED(CONFIG_WEARABLE_FPGA_MATRIX_BENCH)) {
+        ret = spi_manager_init();
+        if (!ret) {
+            ret = ntt_accelerator_init();
+        }
+        if (!ret) {
+            ret = select_configured_fpga_rate();
+        }
+        if (ret) {
+            LOG_ERR("Matrix FPGA unavailable (%d)", ret);
+            return ret;
+        }
+    }
+    mlkem_cache_bench();
+    return 0;
+#endif
 
     LOG_INF("=================================");
     LOG_INF("PQC Wearable Firmware Booting");

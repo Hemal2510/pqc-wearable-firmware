@@ -9,8 +9,8 @@ reg sclk = 1'b0, cs_n = 1'b1, mosi = 1'b0;
 wire miso;
 
 real SCLK_PERIOD_NS = 4000.0;
-reg [7:0] txb [0:1023];
-reg [7:0] rxb [0:1023];
+reg [7:0] txb [0:2047];
+reg [7:0] rxb [0:2047];
 
 // Send nbytes full bytes plus nbits extra bits, then raise CS (nbits=0: normal frame)
 task spi_frame_x(input integer nbytes, input integer nbits);

@@ -1,0 +1,201 @@
+--- a/wolfcrypt/src/wc_mlkem.c
++++ b/wolfcrypt/src/wc_mlkem.c
+@@ -749,6 +749,8 @@
+     return NOT_COMPILED_IN;
+ #endif /* WC_NO_RNG */
+ }
++
++#define WEARABLE_MLKEM_AT_SET 0x0010
+ 
+ /**
+  * Make a ML-KEM key object using random data.
+@@ -1113,6 +1115,37 @@
+  * @return  0 on success.
+  * @return  NOT_COMPILED_IN when key type is not supported.
+  */
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++#include "mlkem_public_cache.h"
++#ifdef CONFIG_WEARABLE_FPGA_MATRIX_BENCH
++#include "fpga_bridge.h"
++#include "fpga_mlkem_hook.h"
++#endif
++
++int wearable_mlkem_prepare_public(MlKemKey* key)
++{
++    int ret = 0;
++
++    if (key == NULL || key->type != WC_ML_KEM_768 ||
++        !(key->flags & MLKEM_FLAG_PUB_SET) ||
++        (key->flags & MLKEM_FLAG_PRIV_SET)) {
++        return BAD_FUNC_ARG;
++    }
++    key->flags &= ~(MLKEM_FLAG_A_SET | WEARABLE_MLKEM_AT_SET);
++#ifdef WOLFSSL_MLKEM_DYNAMIC_KEYS
++    ret = mlkemkey_alloc_a(key, WC_ML_KEM_768_K);
++#endif
++    if (ret == 0) {
++        ret = mlkem_gen_matrix(&key->prf, key->a, WC_ML_KEM_768_K,
++            key->pubSeed, 1);
++    }
++    if (ret == 0) {
++        key->flags |= WEARABLE_MLKEM_AT_SET;
++    }
++    return ret;
++}
++#endif
++
+ static int mlkemkey_encapsulate(MlKemKey* key, const byte* m, byte* r, byte* c)
+ {
+     int ret = 0;
+@@ -1124,6 +1157,9 @@
+ #endif
+     unsigned int k = 0;
+     unsigned int compVecSz = 0;
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++    const int haveTransposedMatrix = (key->flags & WEARABLE_MLKEM_AT_SET) != 0;
++#endif
+ #ifndef WOLFSSL_NO_MALLOC
+     sword16* y = NULL;
+     size_t yAllocSz = 0;
+@@ -1190,6 +1226,10 @@
+         /* Allocate dynamic memory for all matrices, vectors and polynomials. */
+ #ifndef WOLFSSL_MLKEM_ENCAPSULATE_SMALL_MEM
+         yAllocSz = ((k + 3) * k + 3) * MLKEM_N * sizeof(sword16);
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++        if (haveTransposedMatrix)
++            yAllocSz -= k * k * MLKEM_N * sizeof(sword16);
++#endif
+ #else
+         yAllocSz = 3 * k * MLKEM_N * sizeof(sword16);
+ #endif
+@@ -1206,6 +1246,12 @@
+          * y (b) | a (m) | mu (p) | e1 (p) | e2 (v) | u (v) | v (p) */
+         a  = y  + MLKEM_N * k;
+         mu = a  + MLKEM_N * k * k;
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++        if (haveTransposedMatrix) {
++            a = key->a;
++            mu = y + MLKEM_N * k;
++        }
++#endif
+         e1 = mu + MLKEM_N;
+         e2 = e1 + MLKEM_N * k;
+ 
+@@ -1218,8 +1264,17 @@
+         /* Generate noise using PRF.
+          * Steps 9-17: generate y, e_1, e_2
+          */
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++        MlkemProfileTick noiseStart = wearable_mlkem_profile_start();
++#endif
+         ret = mlkem_get_noise(&key->prf, (int)k, y, e1, e2, r);
+-    }
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++        wearable_mlkem_profile_stop(MLKEM_PROFILE_NOISE, noiseStart);
++#endif
++    }
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++    if (!haveTransposedMatrix) {
++#endif
+     #ifdef WOLFSSL_MLKEM_CACHE_A
+     if ((ret == 0) && ((key->flags & MLKEM_FLAG_A_SET) != 0)) {
+         unsigned int i;
+@@ -1239,8 +1294,17 @@
+     if (ret == 0) {
+         /* Generate the transposed matrix.
+          *   Step 4-8: generate matrix A_hat */
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++        MlkemProfileTick matrixStart = wearable_mlkem_profile_start();
++#endif
+         ret = mlkem_gen_matrix(&key->prf, a, (int)k, key->pubSeed, 1);
+-    }
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++        wearable_mlkem_profile_stop(MLKEM_PROFILE_MATRIX, matrixStart);
++#endif
++    }
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++    }
++#endif
+     if (ret == 0) {
+         /* Assign remaining allocated dynamic memory to pointers.
+          * y (b) | a (m) | mu (p) | e1 (p) | e2 (v) | u (v) | v (p) */
+@@ -1249,7 +1313,19 @@
+ 
+         /* Perform encapsulation maths.
+          *   Steps 18-19, 21: calculate u and v */
+-        mlkem_encapsulate(key->pub, u, v, a, y, e1, e2, mu, (int)k);
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++        MlkemProfileTick polyStart = wearable_mlkem_profile_start();
++#endif
++#if defined(CONFIG_WEARABLE_FPGA_MATRIX_BENCH) && !defined(CONFIG_WEARABLE_FPGA_FULL_ENCAP)
++        if (!haveTransposedMatrix || !fpga_mlkem_matrix_enabled() ||
++            fpga_matrix_inverse(a, key->pub, y, key->h, e1, e2, mu, u, v) != 0)
++#endif
++        {
++            mlkem_encapsulate(key->pub, u, v, a, y, e1, e2, mu, (int)k);
++        }
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++        wearable_mlkem_profile_stop(MLKEM_PROFILE_POLY, polyStart);
++#endif
+     }
+ #else /* WOLFSSL_MLKEM_ENCAPSULATE_SMALL_MEM */
+     if (ret == 0) {
+@@ -1280,6 +1356,9 @@
+     if (ret == 0) {
+         byte* c1 = c;
+         byte* c2 = c + compVecSz;
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++        MlkemProfileTick encodeStart = wearable_mlkem_profile_start();
++#endif
+ 
+     #if defined(WOLFSSL_KYBER512) || defined(WOLFSSL_WC_ML_KEM_512)
+         if (k == WC_ML_KEM_512_K) {
+@@ -1308,6 +1387,9 @@
+             /* Step 24: return c <- (c_1||c_2) */
+         }
+     #endif
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++        wearable_mlkem_profile_stop(MLKEM_PROFILE_ENCODING, encodeStart);
++#endif
+     }
+ 
+ #ifndef WOLFSSL_NO_MALLOC
+@@ -1558,6 +1640,14 @@
+     if (ret == 0) {
+         ret = wc_mlkemkey_check_h(key);
+     }
++
++#ifdef CONFIG_WEARABLE_FPGA_FULL_ENCAP
++    if (ret == 0 && key->type == WC_ML_KEM_768 &&
++        (key->flags & WEARABLE_MLKEM_AT_SET) && fpga_mlkem_matrix_enabled() &&
++        fpga_full_encapsulate(key->a, key->pub, key->h, rand, ct, ss) == 0) {
++        return 0;
++    }
++#endif
+ 
+ #ifdef WOLFSSL_MLKEM_KYBER
+     if (ret == 0) {
+@@ -2111,6 +2201,11 @@
+         ret = BAD_FUNC_ARG;
+     }
+ 
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++    if (ret == 0)
++        key->flags &= ~(MLKEM_FLAG_A_SET | WEARABLE_MLKEM_AT_SET |
++                         MLKEM_FLAG_H_SET);
++#endif
+     if (ret == 0) {
+         /* Establish parameters based on key type. */
+         switch (key->type) {
+@@ -2260,6 +2355,11 @@
+         ret = BAD_FUNC_ARG;
+     }
+ 
++#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
++    if (ret == 0)
++        key->flags &= ~(MLKEM_FLAG_A_SET | WEARABLE_MLKEM_AT_SET |
++                         MLKEM_FLAG_H_SET);
++#endif
+     if (ret == 0) {
+         /* Establish parameters based on key type. */
+         switch (key->type) {
