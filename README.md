@@ -100,3 +100,6 @@ app/
 
 ```bash
 west build -b nrf5340dk/nrf5340/cpuapp
+# FPGA benchmark reproduction
+
+For the OrangeCrab and nRF5340 B0–B5 release, start with the [hardware, build and flash guide](research/fpga/README.md). See the [experimental report](docs/fpga-benchmark-report.md) and [B5 optimization audit](docs/fpga-b5-optimization-audit.md).
