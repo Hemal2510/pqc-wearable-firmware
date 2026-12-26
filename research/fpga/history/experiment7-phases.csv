@@ -1,0 +1,9 @@
+phase,encaps_ms,decaps_ms
+Preparation and CRC,4.409,8.238
+Upload,7.796,14.472
+Command submission,0.725,1.454
+Computation wait,1.322,2.364
+Readback,7.803,8.919
+Post-processing,5.033,5.676
+Cleanup,1.288,1.477
+Outside FPGA hooks,13.844,17.096

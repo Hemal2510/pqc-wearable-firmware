@@ -1,0 +1,10 @@
+profile,keygen_ms,encaps_ms,decaps_ms,evidence
+v4,293,678,1062,commit-and-notebook-summary
+Experiment 1,122,270.32,420.47,experimenter-reported
+Experiment 2,,,,missing-rate-sweep
+Experiment 3,32.8,61.68,92.5,experimenter-reported
+Experiment 4,26.13,45.70,67.54,experimenter-reported-build-association-provisional
+Experiment 5,26.10,45.63,64.25,experimenter-reported
+Experiment 6,26.05,45.59,64.20,experimenter-reported
+Experiment 7,25.98,45.34,63.80,experimenter-reported
+Uncached MCU,13.330,15.760,20.482,experimenter-reported

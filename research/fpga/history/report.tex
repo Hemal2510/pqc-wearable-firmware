@@ -1,0 +1,220 @@
+\documentclass[11pt,a4paper,oneside]{report}
+\usepackage[margin=25mm]{geometry}
+\usepackage{amsmath,amssymb,graphicx,booktabs,tabularx}
+\usepackage{xcolor,fancyhdr,microtype,hyperref}
+\definecolor{navy}{HTML}{183952}
+\definecolor{teal}{HTML}{166F64}
+\hypersetup{colorlinks=true,linkcolor=navy,urlcolor=teal,citecolor=teal,
+pdftitle={Architectural Evolution and Experimental Evaluation of FPGA-Assisted ML-KEM-768}}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\textcolor{navy}{ML-KEM-768 \;|\; FPGA research record}}
+\fancyhead[R]{\small\textcolor{navy}{Engineering report}}
+\fancyfoot[C]{\thepage}
+\setlength{\headheight}{15pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\emergencystretch}{2em}
+\newcommand{\profile}[1]{\textsf{#1}}
+\newcommand{\src}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\plot}[3]{\begin{figure}[htbp]\centering
+\includegraphics[width=.96\linewidth]{figures/#1.pdf}\caption{#2}\label{#3}\end{figure}}
+
+\begin{document}
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+\color{navy}
+\vspace*{22mm}
+{\large\textsf{RESEARCH AND DEVELOPMENT RECORD}\par}
+\vspace{6mm}\hrule height 1.2pt\vspace{13mm}
+{\Huge\bfseries Architectural Evolution and\\ Experimental Evaluation of\\ FPGA-Assisted ML-KEM-768\par}
+\vspace{7mm}
+{\LARGE For Resource-Constrained Post-Quantum Secure IoT Systems\par}
+\vspace{18mm}
+{\large nRF5340 DK and OrangeCrab ECP5-25F\par}
+{\large First-generation arithmetic offload through the B5 resident-key architecture\par}
+\vfill
+{\large Wearable firmware research project\par}
+{\large December 2026\par}
+\vspace{8mm}
+{\small Evidence basis: repository history, archived builds, offline verification, and experimenter-reported physical outcomes.}
+\end{titlepage}
+\hypersetup{pageanchor=true}
+
+\pagenumbering{roman}
+\chapter*{Abstract}
+The project examined how to accelerate post-quantum key establishment on a Cortex-M33 wearable using a small external FPGA. The first hardware implementation improved the runtime of an isolated transform but serialized each coefficient through an SPI command. Subsequent bursts and increased link rate reduced latency without removing the host--FPGA boundary around each transform. The final design retains public operands and executes a complete warm encapsulation internally. This report reconstructs both experimental campaigns, describes the cryptographic and hardware datapaths, and separates offline results, engineering estimates, and submitted physical timings. The experimenter reported 7.283\,ms for warm B5 encapsulation and approximately 7.53\,ms for optimized MCU software. The raw captures are pending, so the 0.247\,ms margin has no uncertainty estimate. The qualified FPGA image achieves 26.41\,MHz routed fabric timing against a 24\,MHz constraint. Simulation reports 88,808 fabric cycles per warm encapsulation. Present clock and protocol floors put 4--5\,ms beyond simple firmware tuning alone.
+
+\tableofcontents
+\listoffigures
+\clearpage
+\pagenumbering{arabic}
+
+\chapter{Research objective and foundations}
+\section{Wearable workload}
+The nRF5340 application core originally handled MAX30102 acquisition, wolfSSL cryptographic operations, and reporting policy. The network core provided HCI IPC for BLE. The local history records ML-KEM and ML-DSA support at \src{95b0629}, DTLS experimentation at \src{57ad2ce}, MCU hardware verification at \src{b3dc583}, and integrated BLE sensor reporting at \src{77b351e}. The later reporting path imports a pinned peer key, performs key establishment, derives symmetric protection, and signs or transmits the protected packet. The isolated encapsulation interval omits much of this application work.
+
+The FPGA introduction targeted computational latency and reduced MCU active work. A fast modular datapath was expected to help repeated transforms. The original record does not establish a quantitative FPGA energy target or an energy improvement. The MCU energy branch and subsequent power profiles preserve a separate reference experiment.
+
+\section{Ring arithmetic and encoding}
+FIPS 203 defines ML-KEM-768 using module rank three, polynomial degree 256 and modulus 3329 \cite{fips203}. The message and noise calculations use the ring
+\begin{equation}
+  R_q = \mathbb{Z}_q[X]/(X^{256}+1), \qquad q=3329 .
+  \label{eq:ring}
+\end{equation}
+Seven radix-two layers require 896 forward butterflies per polynomial. With stage twiddle $\zeta$, a butterfly maps $(a,b)$ to $(a+\zeta b,a-\zeta b)$ modulo $q$. The inverse reverses the schedule and scales by $128^{-1}=3303$ in $\mathbb{Z}_q$. A transform-domain base-case multiplication reduces two degree-one polynomials modulo $X^2-\gamma$:
+\begin{equation}
+ (a_0+a_1X)(b_0+b_1X)\equiv
+ a_0b_0+\gamma a_1b_1 + (a_0b_1+a_1b_0)X.
+ \label{eq:base}
+\end{equation}
+The reducer in \src{barrett_reduce.v} approximates the quotient of a bounded product and corrects the remainder. Software adapters convert signed coefficients to canonical residues and reconcile inverse-transform Montgomery scaling with the FPGA's normal-domain representation. The early bridge hooks the transforms. Equation~\ref{eq:base} describes the additional arithmetic that resident multiply and MAC operations move into fabric.
+
+\chapter{First implementation and original campaign}
+\section{Datapath and link}
+The initial host bridge appears at \src{cdede99}. July components included the modular multiplier, butterfly, twiddle ROM, address generator, coefficient RAM and controller. The controller clocks read/compute/write phases and advances the address generator only after completing the current butterfly. The early integrated top uses a 48\,MHz oscillator divided to 12\,MHz. A standalone base-case core was simulated separately. The October wolfSSL integration kept public sampling, noise generation, product accumulation, encoding and KEM control on the MCU. The FPGA executed hooked NTT and INTT operations.
+
+The v4 SPI path used one command per coefficient. For each polynomial the MCU issued 256 writes, a start command, status/DONE handling and 256 reads. At 250\,kHz its journal records roughly 47\,ms in each data direction, around 0.3\,ms for core plus poll, and a 607\,$\mu$s software transform reference. This makes the transport cost visible even before considering main KEM time. The v4 hardware checkpoint \src{32b209d} reports T1--T6 bring-up success and adds INTT, reset and DONE handling. Commit \src{cbcb085} reports byte-exact KEM comparison and round-number v4 medians of 293, 678 and 1062\,ms for key generation, encapsulation and decapsulation.
+\plot{evolution}{Functional data-flow diagrams of the MCU path, isolated transforms, resident matrix engine and resident-key KEM.}{fig:evolution}
+
+\section{Seven early investigations}
+Table~\ref{tab:early} is ordered by archived campaign naming. The build fragments and request summaries are sufficient for listed configurations, but not for establishing every trial's identity or checking the median. The original diagnostics T1--T6 and the later seven B profiles are separate.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Original campaign. Values are reported keygen / encapsulation / decapsulation latency in milliseconds. Missing capture data are not imputed.}
+\label{tab:early}
+\begin{tabularx}{\linewidth}{@{}lXr@{}}
+\toprule
+Name & Intervention and surviving evidence & Reported values\\\midrule
+Experiment 1 & Burst commands at 250\,kHz, optimization notebook & 122 / 270.32 / 420.47\\
+Experiment 2 & Rate sweep, requests from 250\,kHz to 4\,MHz; build only & unavailable\\
+Experiment 3 & 2\,MHz polling, isolated transforms; reset/UART capture script & 32.80 / 61.68 / 92.50\\
+Experiment 4 & 4\,MHz isolated candidate, also earlier 2\,MHz fused build; association provisional & 26.13 / 45.70 / 67.54\\
+Experiment 5 & 4\,MHz fused resident decrypt, polling & 26.10 / 45.63 / 64.25\\
+Experiment 6 & 4\,MHz async and DONE, distinct A0 build archived & 26.05 / 45.59 / 64.20\\
+Experiment 7 & 4\,MHz async with DONE disabled, archived managed CS & 25.98 / 45.34 / 63.80\\
+MCU reference & Uncached reported comparator & 13.330 / 15.760 / 20.482\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Experiment 1 tested whether bursting alone removed per-frame overhead. The Experiment 2 sweep could identify a viable clock but its pass/fail matrix is absent. Experiment 3 paired the 2\,MHz build with a reset-and-capture procedure. Experiment 4 introduced the staged 24\,MHz candidate and a 4\,MHz profile; the competing archived 2\,MHz image makes per-boot identity important. Experiment 5 narrowed the decapsulation boundary around a resident dot product, so its reported gain concentrates there. Experiment 6 tested DONE with callback-based SPI and Experiment 7 dropped the DONE wire dependency. The small reported differences between 6 and 7 cannot identify a better completion strategy without raw timing and poll counts.
+\plot{historical}{Original reported campaign. The missing Experiment 2 measurement is left blank. All axes apply to KEM API results as reported, with exact boundaries and distributions pending.}{fig:history}
+
+\chapter{From arithmetic service to resident-key KEM}
+\section{The boundary dominated latency}
+At 4\,MHz the supplied Experiment 7 encapsulation count of 7,511 bytes represents 15.022\,ms of ideal clocking. It comprises seven LOAD, seven RUN, seven READ, seven RESET and 28 STATUS frames. Decapsulation's 11,311 bytes correspond to 22.622\,ms, already beyond its reported 20.482\,ms MCU baseline. The encapsulation's seven core operations total 0.913\,ms in 24\,MHz simulation. This discrepancy motivated shifting complete expressions to the FPGA and retaining ingredients across operations. Burst framing, clock changes, callback completion and faster arithmetic remained useful but were too narrow alone. Early plans also mentioned ping-pong/full-duplex communication. No qualified historical image for that plan was identified.
+
+\section{Versioned engineering milestones}
+\begin{itemize}
+\item \src{ab04be6}, \src{54174dd}, \src{db1dd17}, \src{c1f9de2}, \src{a4cfc4a}, \src{fd77cbc}, \src{63eb287}: modular arithmetic and forward datapath, component vectors, memory and address scheduling.
+\item \src{63cccb8}, \src{1c2e057}, \src{0def87b}, \src{4478c28}: SPI byte-boundary fix, top integration, standalone polynomial test and device bring-up.
+\item \src{5e09309}, \src{a0a827f}, \src{651abb1}: clock sweep heritage, v5 recipe and restored regressions.
+\item \src{9a1c062}, \src{540a0a7}, \src{cd03faa}, \src{46fb591}: guarded transactions, EasyDMA and DONE options, parity-banked EBR slots and resident multiplication/accumulation.
+\item \src{34d6020}, \src{5cfef65}: staged products, narrower reduction, 24\,MHz timing candidate and instrumentation. Tag \src{fpga-seven-experiment-baseline} preserves this checkpoint.
+\item \src{660a38f}, \src{4d5bce4}: cache, packed protocol, matrix sequencer and final compact Keccak. Multiple wide sponge variants exhibited routing congestion. The compact implementation traded additional cycles for tractable place-and-route.
+\end{itemize}
+
+\section{B0--B5 controlled comparison}
+B0 replays the archived Experiment 7 MCU and CS11 FPGA pair. B1-size and B1-speed hold the algorithm constant while comparing compiler modes and a cached public context. Public key import and validation, SHA3-256 public-key hash and SHAKE128 matrix generation move to the cold boundary. A warm call avoids matrix regeneration and copying. B2 changes packing, CRC and bounded communication while retaining the protocol-1 arithmetic split. Because its CS and completion behavior differ from B0, an observed aggregate difference cannot isolate CRC.
+
+B3 sends public data each time but groups three forward transforms, twelve pairwise polynomial products/MACs and four inverses into one command. B4 retains public data across requests. B5 additionally moves warm G, SHAKE256/CBD and ciphertext formatting into the FPGA. Device authentication, key import/expansion at cold setup and fresh randomness remain on the MCU.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Latest profiles. Wire rows are protocol minima except the historical B0 count. Each extra STATUS adds six bytes.}
+\label{tab:profiles}
+\begin{tabularx}{\linewidth}{@{}lXrr@{}}
+\toprule
+Profile & Main distinction & Bytes & Frames\\\midrule
+B0 & Archived Experiment 7 count & 7511 & 56\\
+B1-size & Cached MCU, size build & 0 & 0\\
+B1-speed & Cached MCU, speed build & 0 & 0\\
+B2 & Optimized bridge, original split & 7469 & 49\\
+B3 & Sequenced arithmetic, public data resent & 7539 & 38\\
+B4 & Resident arithmetic, warm & 2775 & 14\\
+B5 & Full warm encapsulation & 1178 & 5\\
+B5 cold fill & Additional public data and hash & 4806 & 26\\
+\bottomrule
+\end{tabularx}
+\end{table}
+\plot{wire}{Warm or ordinary encapsulation communication by profile. B0 uses the historical firmware count; B2--B5 show analytical minima. Polling distributions are pending.}{fig:wire}
+
+\chapter{Implementation of the B5 data path}
+\section{Key preparation and encapsulation mathematics}
+The MCU imports and validates the canonical encoded peer public key, decodes $\hat t$, expands $\hat A^T$ via SHAKE128 with rejection sampling and computes the public hash $H(ek)$ using SHA3-256. The key cache stores nine matrix and three key polynomials plus the hash. The warm input is fresh 32-byte $m$ from the MCU's RNG. B5 computes $(K,r)=G(m\Vert H(ek))$ using SHA3-512, then invokes SHAKE256 on $r\Vert \mathrm{nonce}$ seven times to sample the three ephemeral and four error polynomials. For each centered binomial coefficient, two bits' population count is subtracted from another two bits' population count. This keeps secret material in the FPGA job lifecycle while avoiding repeated uploads of ephemeral coefficients \cite{fips202,fips203}.
+
+Let $\circ$ denote the pair product of Equation~\ref{eq:base} and corresponding vector accumulation. The sequencer evaluates
+\begin{align}
+ u &= \mathrm{INTT}(\hat A^T\circ \mathrm{NTT}(y)) + e_1,\label{eq:u}\\
+ v &= \mathrm{INTT}(\hat t^T\circ \mathrm{NTT}(y)) + e_2 +
+                   \mathrm{Decompress}_1(m).\label{eq:v}
+\end{align}
+For canonical $x$, compression computes
+\begin{equation}
+ \mathrm{Compress}_d(x)=
+ \left\lfloor \frac{2^d x+1664}{3329}\right\rfloor\bmod 2^d .
+\label{eq:compress}
+\end{equation}
+Three length-256 outputs in Equation~\ref{eq:u} use 10 bits per coefficient for 960 bytes. Equation~\ref{eq:v} uses 4 bits for 128 bytes. The FPGA appends 32 bytes of the shared secret to the 1088-byte ciphertext for the bridge.
+\plot{b5}{Cold provisioning and complete warm B5 pipeline. The MCU owns key authorization and secure randomness.}{fig:b5}
+
+\section{Arithmetic, Keccak and memory}
+\src{fpga/rtl/control/matrix_sequence.v} drives the existing controller and its single staged butterfly. Slots 0--2 hold $y$, slots 3--6 hold normal outputs, slots 7--15 retain $\hat A^T$, and slots 16--18 retain $\hat t$. Polynomial words are distributed by coefficient-index parity across two banks, separating operands of radix-two butterflies while constraining simultaneous accesses. The NTT controller drives transform addresses and twiddle ROM. The base-case product uses gamma ROM, fixed-point products, reduction and accumulation. \src{keccak_sponge.v} uses one 64-bit lane datapath with state and alternate stores plus parity and row registers. Its passes implement theta, lane rotation/permutation, and chi/iota. Compression in \src{warm_encap.v} uses a serial quotient then packs bytes. The shared implementations reuse area at the cost of cycles.
+\plot{datapath}{Logical datapaths and slot plan. Parity banking, separate lane stores and shared arithmetic are functional views rather than placement diagrams.}{fig:data}
+
+\section{Wire ownership and cleanup}
+In the benchmark bridge the MCU owns the bus and sends CRC-checked LOAD and RUN frames. Protocol 3 enables LOAD\_HASH and ENCAP. A warm exchange sends a 36-byte guarded request, observes correlated status, retrieves a 1126-byte result frame, requests cleanup and verifies completion. A bad, stale or failed response cannot commit staged output. Cleanup scrubs polynomial and KEM job state and retains the public cache. Recovery can reset and invalidate the cache, then fall back to software for the same logical request. The connection is inside the trusted prototype boundary. CRC and sequencing do not provide authenticated or confidential transport. \src{spi_poly.v}, \src{fpga_bridge.c} and \src{wc_mlkem_public_cache.patch} are the protocol and integration anchors.
+\plot{sequence}{Conceptual timing and transfer sequence. The firmware interval, BUSY duration and SCLK wire clocks require separate physical measurements.}{fig:seq}
+
+\chapter{Results, validity and future work}
+\section{What was verified}
+Historical and later physical numbers have different scopes. The experimenter's reported 7.53\,ms optimized baseline is consistent with removal of public matrix generation from the warm path, but the precise size/speed variant and aggregation are not established. The submitted B5 result is 7.283\,ms, about 3.3\% lower. These data cannot support day-to-day reliability, variance, per-stage measured timings, power or whole-wearable energy claims. Figure~\ref{fig:compare} places the two reported warm values beside older summaries without treating the differences as matched experiments.
+\plot{comparison}{Historical and experimenter-reported encapsulation values. Old and new boundaries differ. Missing B-profile raw values are omitted.}{fig:compare}
+
+\begin{table}[htbp]
+\centering\small
+\caption{Post-route utilization and offline responsive CPU-independent fabric durations. All fmax values are internal to the routed fabric.}
+\label{tab:routes}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Image & COMB & FF & EBR & DSP & fmax (MHz) & Cycles\\\midrule
+Protocol 1 CS11 & 2629 & 672 & 2 & 21 & 30.07 & 21909\\
+Protocol 2 & 3555 & 792 & 6 & 21 & 28.09 & 32737\\
+Protocol 3 B5 & 10035 & 3208 & 8 & 21 & 26.41 & 88808\\
+\bottomrule
+\end{tabular}
+\end{table}
+Protocol 1 cycles are the sum of isolated encapsulation transforms. Protocol 2 cycles cover sequenced matrix arithmetic, while protocol 3 covers a complete warm KEM job. These scopes explain why B5 takes more FPGA cycles and can still reduce end-to-end latency. Offline evidence includes the regression suite, exhaustive CRC and reduction checks, two independent ACVP-derived FPGA matrix and full-encapsulation vectors, 80 API tests per software/cache/failure mode, and reset, scrub and stale/recovery cases. None is an electrical stress test.
+\plot{resources}{Packed cell counts and internal routed fmax, with the 24 MHz engineering constraint shown separately.}{fig:resources}
+\plot{phases}{Left: Experiment 7 trial 1 phase counters supplied in the audit brief. These counters can overlap and are shown separately rather than stacked. Right: simulated compute cycles for different service scopes.}{fig:phases}
+
+\section{Fair comparison}
+B1--B5 report candidate and control for the same logical input. They time KEM separately from RNG and report cold host import/hash/expansion separately. B4 and B5 first jobs can include FPGA public provisioning. B0/B2 use the earlier deterministic keygen, encapsulation, valid decapsulation and rejection sequence. Compare candidate and control with identical boundaries. Collect at least complete repeated boots across board resets, preserve rejected runs, and report median, min/max, mean and sample standard deviation once capture coverage allows. On-board frame counts, polling and host phase counters are not inferred from clock minima. Power characterization requires synchronized rail traces across idle, warm and cold intervals and should account for the whole wearable and FPGA.
+
+\section{Prospect for 4--5 ms}
+At 24\,MHz, 88,808 cycles are 3.700\,ms. At 4\,MHz, the minimum 1178 bytes occupy 2.356\,ms. A mostly sequential warm path therefore has an estimated 6.056\,ms core-plus-wire floor. Status can overlap BUSY, but response payload follows compute. With an illustrative 0.5\,ms nonwire service allowance, a 5\,ms target allows 2.144\,ms of core work, and a 4\,ms target allows 1.144\,ms. The existing matrix block alone is 1.364\,ms. The target is therefore primarily architectural. At 8\,MHz the read frame alone would save about 1.126\,ms in ideal wire time. This is a sensitivity point, not a qualified link rate.
+
+The next investigation should instrument hash, sample, transforms, MAC, compression and cleanup timing. Intermediate-width Keccak can offer throughput without the widest design's placement congestion. Sampling/encoding overlap and banking changes need cycle and port-level checks. A new fabric rate needs routed timing for that rate, while SPI needs physical output/input margin and CDC analysis. Bounded DMA and DONE can reduce host active work, but their energy implication requires rail measurements. Canonical public-key upload can lower the 9.612\,ms minimum cold transfer, at the cost of FPGA public expansion and additional validation. MCU sleep, FPGA clock enables, wearable integration and multi-device qualification are independent gates.
+\plot{projection}{Analytical only. Left: minimum cold wire time divided across jobs using one key. Right: remaining core budget at illustrative link rates after minimum wire clocks and a 0.5 ms service allowance.}{fig:projection}
+
+\chapter{Conclusion}
+The project established a workable path from SPI-accessed transforms to complete encapsulation with a retained server key on a low-resource FPGA. Its principal gains arise from reducing domain crossings, reusing public work and returning the finished byte representation. Exact image preservation, controlled software variants and interoperable offline vectors make the research repeatable. The newest physical latency advantage is promising but small and awaits raw logs and paired replication. B5 supports encapsulation only. Device-wide speedup, side-channel assurance, link robustness in deployed conditions, and energy remain separate questions.
+
+\appendix
+\chapter{Reproduction and missing evidence}
+The seven named profiles are preserved in \src{research/fpga/b0-b5-artifacts.zip}, indexed by checksums and tags \src{fpga-bench-B0} through \src{fpga-bench-B5} (including both B1 options). Use the reproduction guide and the matching OrangeCrab CS11 configuration. The 48\,MHz oscillator is distinct from the 24\,MHz fabric and 4\,MHz requested SPI clock. B1 profiles require no FPGA. B2 shares B0's FPGA, B4 shares B3's, and B5 uses protocol 3. The nRF network image is identical across the seven profiles. Record the actual image digests and firmware/toolchain identity for every capture.
+\begin{itemize}
+\item Recover original Experiment 1--7 transcripts, per-rate Experiment 2 results, earlier T1--T6 recordings where available, and the exact route for each boot. Resolve the alternate Experiment 4 build attribution.
+\item Recover full B0--B5 UART boots, timestamps, board details, actual clocks, paired trial labels, first and repeat jobs, and terminal pass/fail including failed runs.
+\item Provide synchronized CS, SCLK, BUSY and DONE traces where available, physical latency aggregation rules, and actual cold/matrix/read/poll measurements.
+\item Capture rail energy and full wearable reporting latency on representative setups before generalizing to deployment.
+\end{itemize}
+
+\chapter{Code and literature traceability}
+The detailed route, standards, and archive references are indexed in the Markdown master report. For independent research context, Wang et al. explore expression-level co-design on an integrated SoC interconnect \cite{wang}; their historical Kyber results do not transfer directly to an external SPI partition. Xing and Li provide a precedent for integrated Keccak, sampling and polynomial arithmetic in a compact Kyber engine \cite{xing}. Use FIPS 203 and FIPS 202 for the standardized operation and sponge behavior \cite{fips203,fips202}.
+
+\bibliographystyle{plain}
+\bibliography{references}
+\end{document}
