@@ -29,9 +29,11 @@ static uint8_t sequence;
 static uint8_t tx[IS_ENABLED(CONFIG_WEARABLE_FPGA_FULL_ENCAP) ? FULL_FRAME : FRAME_LOAD];
 static uint8_t rx[IS_ENABLED(CONFIG_WEARABLE_FPGA_FULL_ENCAP) ? FULL_FRAME : FRAME_READ];
 static uint16_t result[FPGA_NUM_COEFFS];
-#ifdef CONFIG_WEARABLE_FPGA_MATRIX_BENCH
+#ifdef CONFIG_WEARABLE_FPGA_PACKED_PROTOCOL
 static bool cache_valid;
 static uint8_t cache_digest[32];
+#endif
+#ifdef CONFIG_WEARABLE_FPGA_MATRIX_BENCH
 static uint16_t matrix_result[4][FPGA_NUM_COEFFS];
 #endif
 
@@ -118,7 +120,7 @@ static int wait_status(uint8_t request, uint8_t required, bool command)
         if (command && first && IS_ENABLED(CONFIG_WEARABLE_FPGA_DONE_IRQ)) {
             // GPIO is a wake hint. The next poll still verifies the sequence.
             k_sem_take(interrupt_manager_get_fpga_sem(), K_MSEC(1));
-        } else if (command && IS_ENABLED(CONFIG_WEARABLE_FPGA_MATRIX_BENCH)) {
+        } else if (command && IS_ENABLED(CONFIG_WEARABLE_FPGA_PACKED_PROTOCOL)) {
             /* Core timing is deterministic after the public data has loaded.
              * Recheck early for errors, then avoid polling throughout BUSY. */
             unsigned int first_delay = IS_ENABLED(CONFIG_WEARABLE_FPGA_FULL_ENCAP) ? 1800 : 1150;
@@ -132,7 +134,7 @@ static int wait_status(uint8_t request, uint8_t required, bool command)
 
 static int scrub_locked(uint8_t cmd)
 {
-#ifdef CONFIG_WEARABLE_FPGA_MATRIX_BENCH
+#ifdef CONFIG_WEARABLE_FPGA_PACKED_PROTOCOL
     if (cmd == CMD_RESET) {
         cache_valid = false;
     }
@@ -149,7 +151,7 @@ static bool supported_image(const uint8_t info[7])
     if (info[2] != 0xa5 || info[3] != 0x5a) {
         return false;
     }
-    if (IS_ENABLED(CONFIG_WEARABLE_FPGA_MATRIX_BENCH)) {
+    if (IS_ENABLED(CONFIG_WEARABLE_FPGA_PACKED_PROTOCOL)) {
         bool full = IS_ENABLED(CONFIG_WEARABLE_FPGA_FULL_ENCAP);
         return info[4] == (full ? 3 : 2) && info[5] == MATRIX_SLOTS &&
                (info[6] & (full ? 8 : 4));
@@ -424,7 +426,7 @@ int fpga_dot_inverse(const int16_t *secret_ntt, const int16_t *coeffs, uint16_t 
     return finish_exchange(ret, out, NULL, false);
 }
 
-#ifdef CONFIG_WEARABLE_FPGA_MATRIX_BENCH
+#ifdef CONFIG_WEARABLE_FPGA_PACKED_PROTOCOL
 static int provision_public(const int16_t *matrix, const int16_t *public_vector,
                             const uint8_t digest[32], bool retain)
 {
@@ -470,6 +472,9 @@ static int finish_matrix_job(int ret, bool retain)
     return ret;
 }
 
+#endif
+
+#ifdef CONFIG_WEARABLE_FPGA_MATRIX_BENCH
 int fpga_matrix_inverse(const int16_t *matrix, const int16_t *public_vector,
                         const int16_t *noise, const uint8_t digest[32],
                         const int16_t *e1, const int16_t *e2, const int16_t *message,

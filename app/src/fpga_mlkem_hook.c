@@ -31,13 +31,13 @@ void fpga_mlkem_set_enabled(int on)
 
 int fpga_mlkem_enabled(void)
 {
-    if (IS_ENABLED(CONFIG_WEARABLE_FPGA_MATRIX_BENCH)) {
+    if (IS_ENABLED(CONFIG_WEARABLE_FPGA_PACKED_PROTOCOL)) {
         return 0;
     }
     return atomic_get(&fpga_enabled) != 0;
 }
 
-#ifdef CONFIG_WEARABLE_FPGA_MATRIX_BENCH
+#ifdef CONFIG_WEARABLE_FPGA_PACKED_PROTOCOL
 int fpga_mlkem_matrix_enabled(void)
 {
     return atomic_get(&fpga_enabled) != 0;

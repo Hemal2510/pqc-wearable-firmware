@@ -307,8 +307,11 @@ int main(void)
 
         /* -- FPGA Accelerator -- */
         if (IS_ENABLED(CONFIG_WEARABLE_FPGA_OFFLOAD)) {
-            ret = ntt_accelerator_init();
-            if (ret == 0) {
+            ret = spi_manager_init();
+            if (!ret) {
+                ret = ntt_accelerator_init();
+            }
+            if (!ret) {
                 ret = select_configured_fpga_rate();
             }
             if (ret == 0) {

@@ -19,7 +19,12 @@ config WEARABLE_FPGA_MATRIX_RETAIN
 
 config WEARABLE_FPGA_FULL_ENCAP
     bool "Use the FPGA's complete warm ML-KEM-768 encapsulation command"
-    depends on WEARABLE_FPGA_MATRIX_RETAIN
+    depends on SPI && (WEARABLE_FPGA_MATRIX_RETAIN ||
+                      (WEARABLE_FPGA_OFFLOAD && WEARABLE_MLKEM_PUBLIC_CACHE))
+
+config WEARABLE_FPGA_PACKED_PROTOCOL
+    bool
+    default y if WEARABLE_FPGA_MATRIX_BENCH || WEARABLE_FPGA_FULL_ENCAP
 
 config WEARABLE_FPGA_BENCH
     bool "Boot into the FPGA diagnostics and ML-KEM benchmark"
@@ -27,7 +32,7 @@ config WEARABLE_FPGA_BENCH
 
 config WEARABLE_FPGA_OFFLOAD
     bool "Enable FPGA ML-KEM offload in the wearable application"
-    depends on !WEARABLE_FPGA_BENCH
+    depends on SPI && !WEARABLE_FPGA_BENCH && !WEARABLE_MLKEM_CACHE_BENCH
 
 config WEARABLE_FPGA_RATE_SWEEP
     bool "Run the FPGA diagnostic frequency sweep before the KEM benchmark"

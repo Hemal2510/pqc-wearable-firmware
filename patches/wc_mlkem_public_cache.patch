@@ -15,7 +15,7 @@
   */
 +#ifdef WEARABLE_MLKEM_PUBLIC_CACHE
 +#include "mlkem_public_cache.h"
-+#ifdef CONFIG_WEARABLE_FPGA_MATRIX_BENCH
++#ifdef CONFIG_WEARABLE_FPGA_PACKED_PROTOCOL
 +#include "fpga_bridge.h"
 +#include "fpga_mlkem_hook.h"
 +#endif
