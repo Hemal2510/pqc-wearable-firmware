@@ -20,7 +20,7 @@ void wearable_mlkem_profile_stop(enum mlkem_profile_stage stage, MlkemProfileTic
 }
 #endif
 
-#ifdef CONFIG_WEARABLE_FPGA_MATRIX_BENCH
+#ifdef CONFIG_WEARABLE_FPGA_PACKED_PROTOCOL
 #include "fpga_bridge.h"
 static unsigned int offload_failures;
 
@@ -143,7 +143,7 @@ int main(void)
             return 1;
         }
     }
-#ifdef CONFIG_WEARABLE_FPGA_MATRIX_BENCH
+#ifdef CONFIG_WEARABLE_FPGA_PACKED_PROTOCOL
     if (!offload_failures) {
         fprintf(stderr, "No FPGA fallback was exercised\n");
         return 1;

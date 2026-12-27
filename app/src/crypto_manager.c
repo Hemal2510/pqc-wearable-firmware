@@ -7,6 +7,8 @@
 #include "crypto_manager.h"
 #include "nvs_manager.h"
 #include "measurement_gpio.h"
+#include "fpga_bridge.h"
+#include "fpga_timing.h"
 #include "ntt_accelerator.h"
 
 /* wolfSSL includes */
@@ -464,6 +466,14 @@ int crypto_manager_encrypt_sensor_data(
     uint8_t nonce[12];
     uint8_t plain[16];
     crypto_status = CRYPTO_PROCESSING;
+#ifdef CONFIG_WEARABLE_KEM_DIAGNOSTICS
+    fpga_stats_reset();
+    k_thread_runtime_stats_t thread_before, cpu_before;
+    k_thread_runtime_stats_t thread_after, cpu_after;
+    k_thread_runtime_stats_get(k_current_get(), &thread_before);
+    k_thread_runtime_stats_cpu_get(0, &cpu_before);
+    fpga_timestamp_t kem_begin = fpga_now();
+#endif
     measurement_crypto_set(MEASUREMENT_CRYPTO_KEM, true);
 #ifdef CONFIG_WEARABLE_MLKEM_PUBLIC_CACHE
     k_mutex_lock(&server_key_lock, K_FOREVER);
@@ -524,6 +534,24 @@ int crypto_manager_encrypt_sensor_data(
 
 kem_done:
     measurement_crypto_set(MEASUREMENT_CRYPTO_KEM, false);
+#ifdef CONFIG_WEARABLE_KEM_DIAGNOSTICS
+    uint64_t kem_ns = fpga_elapsed_ns(kem_begin);
+    k_thread_runtime_stats_get(k_current_get(), &thread_after);
+    k_thread_runtime_stats_cpu_get(0, &cpu_after);
+    struct fpga_stats stats = fpga_stats_get();
+    LOG_INF("KEM ret=%d wall_ns=%llu thread_cycles=%llu cpu_active_cycles=%llu",
+            ret, kem_ns, thread_after.total_cycles - thread_before.total_cycles,
+            cpu_after.total_cycles - cpu_before.total_cycles);
+    LOG_INF("KEM FPGA attempts=%u jobs=%u hits=%u loads=%u errors=%u recoveries=%u",
+            stats.full_attempts, stats.completed, stats.resident_hits,
+            stats.resident_loads, stats.errors, stats.recoveries);
+    LOG_INF("KEM SPI bytes=%llu frames=%u polls=%u frame_ns=%llu upload_ns=%llu ack_ns=%llu",
+            stats.bytes, stats.frames, stats.status_frames, stats.spi_ns,
+            stats.upload_ns, stats.load_ack_ns);
+    LOG_INF("KEM FPGA cmd_ns=%llu first_status_ns=%llu wait_ns=%llu read_ns=%llu decode_ns=%llu cleanup_ns=%llu commit_ns=%llu",
+            stats.command_ns, stats.accept_status_ns, stats.wait_ns, stats.readback_ns,
+            stats.decode_ns, stats.cleanup_ns, stats.commit_ns);
+#endif
     if (ret != 0) {
         LOG_ERR("Encapsulation failed: %d", ret);
         goto error;

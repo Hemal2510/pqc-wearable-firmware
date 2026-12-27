@@ -19,8 +19,8 @@ config WEARABLE_FPGA_MATRIX_RETAIN
 
 config WEARABLE_FPGA_FULL_ENCAP
     bool "Use the FPGA's complete warm ML-KEM-768 encapsulation command"
-    depends on SPI && (WEARABLE_FPGA_MATRIX_RETAIN ||
-                      (WEARABLE_FPGA_OFFLOAD && WEARABLE_MLKEM_PUBLIC_CACHE))
+    depends on SPI && WEARABLE_MLKEM_PUBLIC_CACHE
+    depends on WEARABLE_FPGA_MATRIX_RETAIN || WEARABLE_FPGA_OFFLOAD
 
 config WEARABLE_FPGA_PACKED_PROTOCOL
     bool
@@ -165,3 +165,8 @@ config WEARABLE_BLE_ONLY
     bool "BLE advertising and connection without sensor or PQC"
 
 endchoice
+
+config WEARABLE_KEM_DIAGNOSTICS
+    bool "Log wearable KEM timings and application-core scheduler statistics"
+    depends on LOG
+    select THREAD_RUNTIME_STATS

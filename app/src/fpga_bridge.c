@@ -431,6 +431,7 @@ static int provision_public(const int16_t *matrix, const int16_t *public_vector,
                             const uint8_t digest[32], bool retain)
 {
     if (retain && cache_valid && !memcmp(cache_digest, digest, sizeof(cache_digest))) {
+        stats.resident_hits++;
         return 0;
     }
     int ret = cache_valid ? scrub_locked(CMD_RESET) : 0;
@@ -449,6 +450,7 @@ static int provision_public(const int16_t *matrix, const int16_t *public_vector,
         }
     }
     if (!ret && retain) {
+        stats.resident_loads++;
         memcpy(cache_digest, digest, sizeof(cache_digest));
         cache_valid = true;
     }
@@ -529,6 +531,7 @@ int fpga_full_encapsulate(const int16_t *matrix, const int16_t *public_vector,
                          uint8_t ciphertext[1088], uint8_t secret[32])
 {
     k_mutex_lock(&owner, K_FOREVER);
+    stats.full_attempts++;
     if (!ready || !matrix_capable) {
         k_mutex_unlock(&owner);
         return -ENODEV;

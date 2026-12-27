@@ -18,7 +18,6 @@
 #include "fpga_mlkem_hook.h"
 #include "fpga_bridge.h"
 #include "fpga_timing.h"
-#include "fpga_bridge.h"
 
 LOG_MODULE_REGISTER(main_module, LOG_LEVEL_INF);
 
@@ -225,7 +224,9 @@ int main(void)
     int ret;
 
     if ((FPGA_BRINGUP || IS_ENABLED(CONFIG_WEARABLE_MLKEM_CACHE_BENCH) ||
-         IS_ENABLED(CONFIG_WEARABLE_FPGA_OFFLOAD)) && fpga_timing_init()) {
+         (IS_ENABLED(CONFIG_WEARABLE_FPGA_OFFLOAD) &&
+          !IS_ENABLED(CONFIG_WEARABLE_FPGA_FULL_ENCAP)) ||
+         IS_ENABLED(CONFIG_WEARABLE_KEM_DIAGNOSTICS)) && fpga_timing_init()) {
         LOG_WRN("FPGA TIMER2 unavailable; using the Zephyr system counter");
     }
 
@@ -294,7 +295,6 @@ int main(void)
         }
     }
 
-
     if (IS_ENABLED(CONFIG_WEARABLE_FULL)) {
         /* -- Storage Layer -- */
         ret = nvs_manager_init();
@@ -303,7 +303,6 @@ int main(void)
             LOG_ERR("NVS init failed (%d)", ret);
             return -1;
         }
-
 
         /* -- FPGA Accelerator -- */
         if (IS_ENABLED(CONFIG_WEARABLE_FPGA_OFFLOAD)) {
@@ -328,7 +327,6 @@ int main(void)
             LOG_ERR("Crypto init failed (%d)", ret);
             return -1;
         }
-
     }
     if (IS_ENABLED(CONFIG_WEARABLE_DEBUG_WAKEUPS)) {
         timer_manager_init();

@@ -25,6 +25,9 @@ foreach ($flavor in @('pinned','cache','matrix-fallback','full-fallback')) {
         $extra = @('-DWEARABLE_MLKEM_PUBLIC_CACHE','-DWOLFSSL_MLKEM_CACHE_A')
     }
     if ($flavor -like '*-fallback') {
+        $extra += '-DCONFIG_WEARABLE_FPGA_PACKED_PROTOCOL=1'
+    }
+    if ($flavor -eq 'matrix-fallback') {
         $extra += '-DCONFIG_WEARABLE_FPGA_MATRIX_BENCH=1'
     }
     if ($flavor -eq 'full-fallback') {

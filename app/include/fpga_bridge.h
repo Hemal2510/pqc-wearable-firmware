@@ -18,6 +18,7 @@ struct fpga_stats {
     uint64_t commands_ns[8];
     uint64_t bytes;
     uint32_t frames, status_frames, completed, errors, recoveries;
+    uint32_t full_attempts, resident_hits, resident_loads;
     uint32_t operations[8];
 };
 
