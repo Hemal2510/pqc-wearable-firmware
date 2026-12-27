@@ -27,6 +27,7 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
 import struct
 import time
 import zlib
@@ -174,20 +175,23 @@ class Reassembler:
 
 class PQCServer:
     def __init__(self, args):
-        self.transport_test = args.transport_test or not (HAVE_KEM and HAVE_AEAD)
+        self.transport_test = args.transport_test
+        if not self.transport_test and not (HAVE_KEM and HAVE_DSA and HAVE_AEAD):
+            raise RuntimeError("Authenticated reporting requires kyber-py, dilithium-py and cryptography")
         self.tamper = args.tamper
         self.show_wire = args.show_wire
         self.dsa_mode = args.dsa_mode
         self.dsa_debug = args.dsa_debug
         self.replay = args.replay
+        self.measurement_events = getattr(args, "measurement_events", None)
         self.new_keys = args.new_keys
         self._replayed = False
 
         self.watches: Dict[str, BleakClient] = {}
         self.reasm: Dict[str, Reassembler] = {}
         self.watch_pk: Dict[str, bytes] = {}
-        self.device_seq: Dict[int, int] = {}
-        self._load_state(args.reset_state)
+        if not self.transport_test:
+            self.replay_db = self._open_replay_state(args.reset_state)
 
         self._dk = None
         self.server_kyber_pk = b""
@@ -199,24 +203,50 @@ class PQCServer:
         self.test_fail = 0
 
     # ── replay state survives server restarts ──
-    def _load_state(self, reset: bool):
-        if reset and os.path.exists(STATE_FILE):
-            os.remove(STATE_FILE)
-            log.info("Replay state reset")
+    def _open_replay_state(self, reset: bool):
+        # Retain existing counters on the first start with the SQLite store.
+        db = sqlite3.connect(STATE_FILE + ".sqlite3")
         try:
-            with open(STATE_FILE) as f:
-                self.device_seq = {int(k): v for k, v in json.load(f).get("seq", {}).items()}
-            if self.device_seq:
-                log.info(f"Loaded replay state: {self.device_seq}")
+            db.execute("PRAGMA synchronous = FULL")
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                exists = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'replay'"
+                ).fetchone()
+                if exists is None:
+                    db.execute("CREATE TABLE replay (device INTEGER PRIMARY KEY, sequence INTEGER NOT NULL)")
+                    if not reset:
+                        try:
+                            with open(STATE_FILE, encoding="utf-8") as f:
+                                previous = json.load(f)["seq"]
+                        except FileNotFoundError:
+                            previous = {}
+                        for device, sequence in previous.items():
+                            device = int(device)
+                            if not 0 <= device <= 0xffffffff or type(sequence) is not int or not 0 <= sequence <= 0xffffffff:
+                                raise ValueError("Invalid legacy replay counter")
+                            db.execute("INSERT INTO replay VALUES (?, ?)", (device, sequence))
+                if reset:
+                    db.execute("DELETE FROM replay")
+            return db
         except Exception:
-            self.device_seq = {}
+            db.close()
+            raise
 
-    def _save_state(self):
-        try:
-            with open(STATE_FILE, "w") as f:
-                json.dump({"seq": self.device_seq}, f)
-        except Exception as e:
-            log.warning(f"Could not save state: {e}")
+    def _last_sequence(self, device: int) -> int:
+        row = self.replay_db.execute(
+            "SELECT sequence FROM replay WHERE device = ?", (device,)
+        ).fetchone()
+        return row[0] if row else 0
+
+    def _commit_sequence(self, device: int, sequence: int) -> bool:
+        with self.replay_db:
+            changed = self.replay_db.execute(
+                "INSERT INTO replay VALUES (?, ?) ON CONFLICT(device) DO UPDATE "
+                "SET sequence = excluded.sequence WHERE excluded.sequence > replay.sequence",
+                (device, sequence),
+            ).rowcount
+        return changed == 1
 
     # ── keys: persistent, so the watch can pin them ──
     def generate_server_keys(self):
@@ -258,6 +288,7 @@ class PQCServer:
         elif msg[:4] == b"DPK\x00":
             if len(msg) == 4 + MLDSA65_PK_SIZE:
                 self.watch_pk[address] = bytes(msg[4:])
+                self.record_link_event(address, "watch_key_received")
                 log.info(f"[{address}] Watch ML-DSA public key received "
                          f"({MLDSA65_PK_SIZE}B, sha256={hashlib.sha256(msg[4:]).hexdigest()[:16]})")
             else:
@@ -290,11 +321,13 @@ class PQCServer:
         return bytes(b)
 
     def process_packet(self, address: str, data: bytes, elapsed: float):
+        received_ns = time.monotonic_ns() if self.measurement_events else None
         data = self.apply_tamper(data)
         pkt = parse_packet(data)
         if pkt is None or not pkt["valid"]:
             log.error(f"[{address}] Unparseable or invalid packet ({len(data)}B)")
             self.rejected += 1
+            self.record_measurement(received_ns, elapsed, len(data), "invalid")
             return
 
         dev, seq = pkt["device_id"], pkt["seq_number"]
@@ -302,16 +335,24 @@ class PQCServer:
         results = {}
 
         # 1. cheap replay pre-check (state is only committed after authentication)
-        if seq <= self.device_seq.get(dev, 0):
-            log.warning(f"[Device {dev}] REPLAY/out-of-order seq={seq} "
-                        f"(last accepted {self.device_seq.get(dev, 0)}) — rejected")
+        try:
+            last_sequence = self._last_sequence(dev)
+        except sqlite3.Error:
+            log.exception("Replay state unavailable")
             self.rejected += 1
+            self.record_measurement(received_ns, elapsed, len(data), "state_rejected", pkt)
+            return
+        if seq <= last_sequence:
+            log.warning(f"[Device {dev}] REPLAY/out-of-order seq={seq} "
+                        f"(last accepted {last_sequence}) — rejected")
+            self.rejected += 1
+            self.record_measurement(received_ns, elapsed, len(data), "sequence_rejected", pkt)
             return
 
         # 2. ML-DSA signature over header | KEM ciphertext | encrypted data
         pk = self.watch_pk.get(address)
         if not HAVE_DSA:
-            results["signature"] = None
+            results["signature"] = False
         elif pk is None:
             results["signature"] = False
             log.warning("Watch public key not received yet — cannot verify signature")
@@ -351,10 +392,11 @@ class PQCServer:
             results["decrypt"] = False
 
         sig_ok = results["signature"]
-        accepted = results["decrypt"] and (sig_ok is True or sig_ok is None)
+        accepted = results["decrypt"] and sig_ok is True
 
         if not accepted:
             self.rejected += 1
+            self.record_measurement(received_ns, elapsed, len(data), "auth_rejected", pkt, sig_ok)
             print("\n" + "!" * 50)
             print("  PACKET REJECTED")
             print(f"  Device {dev}  seq {seq}")
@@ -366,9 +408,19 @@ class PQCServer:
             print("!" * 50 + "\n")
             return
 
-        self.device_seq[dev] = seq          # commit replay state only after full authentication
-        self._save_state()
+        try:
+            committed = self._commit_sequence(dev, seq)
+        except sqlite3.Error:
+            log.exception("Could not commit replay state")
+            self.rejected += 1
+            self.record_measurement(received_ns, elapsed, len(data), "state_rejected", pkt, sig_ok)
+            return
+        if not committed:
+            self.rejected += 1
+            self.record_measurement(received_ns, elapsed, len(data), "sequence_rejected", pkt, sig_ok)
+            return
         self.accepted += 1
+        self.record_measurement(received_ns, elapsed, len(data), "accepted", pkt, sig_ok)
 
         if sig_ok:
             sig_txt = ("✓ VALID (ML-DSA-65, FIPS 204)" if self.dsa_mode == "fips204"
@@ -396,6 +448,34 @@ class PQCServer:
             self.process_packet(address, data, elapsed)
 
     # ── BLE plumbing ──
+    def record_measurement(self, received_ns, elapsed, size, status, packet=None, signature=None):
+        if received_ns is None:
+            return
+        event = {
+            "received_monotonic_ns": received_ns,
+            "decision_monotonic_ns": time.monotonic_ns(),
+            "reassembly_s": elapsed,
+            "packet_bytes": size,
+            "status": status,
+            "signature_verified": signature,
+        }
+        if packet is not None:
+            event.update(device_id=packet["device_id"], sequence=packet["seq_number"],
+                         device_uptime_ms=packet["timestamp"])
+        self.write_measurement_event(event)
+
+    def record_link_event(self, address, stage):
+        if self.measurement_events:
+            self.write_measurement_event({"kind": "link", "stage": stage, "address": address,
+                                          "monotonic_ns": time.monotonic_ns()})
+
+    def write_measurement_event(self, event):
+        try:
+            with open(self.measurement_events, "a", encoding="utf-8") as stream:
+                stream.write(json.dumps(event) + "\n")
+        except OSError as exc:
+            log.error("Measurement event write failed: %s", exc)
+
     def notification_handler(self, address: str):
         reasm = self.reasm.setdefault(address, Reassembler())
 
@@ -418,26 +498,32 @@ class PQCServer:
     async def connect_watch(self, address: str, name: str):
         log.info(f"Connecting to {name} [{address}]...")
         client = BleakClient(address)
+        self.record_link_event(address, "connecting")
         try:
             await client.connect()
+            self.record_link_event(address, "connected")
             log.info(f"Connected to {name} [{address}]")
             self.watches[address] = client
             self.reasm[address] = Reassembler()
             self.watch_pk.pop(address, None)      # the watch resends its key on every connection
 
             await client.start_notify(TX_CHAR_UUID, self.notification_handler(address))
+            self.record_link_event(address, "subscribed")
             log.info(f"Subscribed to {name} notifications")
 
             log.info(f"Sending server PK (fingerprint 0x{zlib.crc32(self.server_kyber_pk):08x})...")
             await self.send_chunked(client, self.server_kyber_pk)
+            self.record_link_event(address, "server_key_sent")
 
             while client.is_connected:
                 await asyncio.sleep(1.0)
         except Exception as e:
+            self.record_link_event(address, "connection_error")
             log.error(f"Connection to {name} failed: {e}")
         finally:
             self.watches.pop(address, None)
             self.reasm.pop(address, None)
+            self.record_link_event(address, "disconnected")
             log.info(f"Disconnected from {name} [{address}]")
 
     async def scan_and_connect(self):
@@ -487,8 +573,6 @@ class PQCServer:
         if self.replay:
             print("  REPLAY DEMO: the first accepted packet will be resent once")
         print("=" * 50 + "\n")
-        if not HAVE_DSA:
-            log.warning("dilithium-py missing: signatures will NOT be verified")
         self.generate_server_keys()
         await self.scan_and_connect()
 
@@ -507,7 +591,22 @@ async def main():
                     help="when a signature fails, try alternative verification conventions")
     ap.add_argument("--replay", action="store_true",
                     help="resend the first accepted packet once to show replay rejection")
-    await PQCServer(ap.parse_args()).run()
+    ap.add_argument("--measurement-events", help="append packet outcomes to a JSONL file")
+    args = ap.parse_args()
+    if args.measurement_events and (
+        not HAVE_DSA or args.dsa_mode != "fips204" or args.transport_test
+        or args.tamper != "none" or args.replay
+    ):
+        ap.error("measurement events require normal reporting with FIPS 204 verification")
+    try:
+        server = PQCServer(args)
+    except (RuntimeError, sqlite3.Error, OSError, ValueError, KeyError, AttributeError) as e:
+        ap.error(str(e))
+    try:
+        await server.run()
+    finally:
+        if not server.transport_test:
+            server.replay_db.close()
 
 
 if __name__ == "__main__":

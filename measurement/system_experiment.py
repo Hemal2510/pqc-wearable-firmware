@@ -31,7 +31,7 @@ def summarize_server_events(lines):
             decision = event["decision_monotonic_ns"]
             size = event["packet_bytes"]
             elapsed = event["reassembly_s"]
-            if status not in {"accepted", "invalid", "sequence_rejected", "auth_rejected"}:
+            if status not in {"accepted", "invalid", "sequence_rejected", "auth_rejected", "state_rejected"}:
                 raise ValueError("unknown status")
             if not all(type(value) is int for value in (received, decision, size)):
                 raise ValueError("expected integer timestamp and byte counts")
