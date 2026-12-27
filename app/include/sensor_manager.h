@@ -29,6 +29,7 @@ typedef struct
 
 /* ─── Functions ──────────────────────────── */
 int           sensor_manager_init(void);
+int           sensor_manager_set_active(bool active);
 sensor_data_t sensor_manager_read(void);   /* drains the FIFO, updates HR/SpO2 */
 bool          sensor_manager_data_valid(uint32_t ir);
 void          sensor_manager_get_debug(sensor_debug_t *out);

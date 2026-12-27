@@ -30,11 +30,19 @@
 #define MAX30102_INT_PPG_RDY        0x40
 
 /* ─── FIFO ───────────────────────────────── */
+#define MAX30102_SAMPLE_HZ (50U << CONFIG_WEARABLE_SENSOR_RATE_CODE)
 #define MAX30102_BYTES_PER_SAMPLE   6
 #define MAX30102_FIFO_DEPTH         32
 
 /* ─── Functions ──────────────────────────── */
 int  max30102_init(void);
+struct max30102_sample {
+    uint32_t red;
+    uint32_t ir;
+};
+
+int max30102_read_batch(struct max30102_sample *samples);
+int max30102_set_active(bool active);
 int  max30102_read_fifo(uint32_t *red, uint32_t *ir);
 void max30102_clear_interrupt(void);
 bool max30102_data_ready(void);

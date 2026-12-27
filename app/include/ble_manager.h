@@ -29,6 +29,8 @@ int  ble_manager_send_data(const uint8_t *data,
 int  ble_manager_send_test(uint16_t len);
 
 void ble_manager_register_rx_cb(ble_rx_cb_t cb);
+void ble_manager_register_state_cb(void (*cb)(void));
+uint32_t ble_manager_connection_generation(void);
 
 void ble_manager_notify_status(const char *status);
 

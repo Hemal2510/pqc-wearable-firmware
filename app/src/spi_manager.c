@@ -67,6 +67,9 @@ static int transceive(const struct spi_buf_set *tx, const struct spi_buf_set *rx
 /* ---- Init ---------------------------------------------------------- */
 int spi_manager_init(void)
 {
+#ifndef CONFIG_SPI
+    return -ENOTSUP;
+#else
     LOG_INF("Initializing SPI Manager...");
 
     spi_dev   = DEVICE_DT_GET(DT_NODELABEL(arduino_spi));
@@ -95,6 +98,7 @@ int spi_manager_init(void)
             (unsigned)spi_cfg_p->frequency, chip_select.pin);
 
     return 0;
+#endif
 }
 
 int spi_manager_set_frequency(uint32_t hz)

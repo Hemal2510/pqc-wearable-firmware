@@ -81,7 +81,6 @@ target_sources(app PRIVATE
      # Core Managers
      
     src/gpio_manager.c
-    src/uart_manager.c
     src/spi_manager.c
     src/i2c_manager.c
     src/interrupt_manager.c
@@ -127,3 +126,6 @@ target_sources(app PRIVATE
     ${WOLFSSL_DIR}/wolfcrypt/src/chacha20_poly1305.c
     ${WOLFSSL_DIR}/wolfcrypt/src/hmac.c
 )
+
+target_sources_ifdef(CONFIG_SERIAL app PRIVATE src/uart_manager.c)
+target_sources_ifdef(CONFIG_WEARABLE_MEASUREMENT app PRIVATE src/measurement_gpio.c)

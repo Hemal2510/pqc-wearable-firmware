@@ -5,7 +5,9 @@
 #include <string.h>
 
 #include "tasks.h"
+#include "measurement_gpio.h"
 #include "sensor_manager.h"
+#include "max30102.h"
 #include "crypto_manager.h"
 #include "interrupt_manager.h"
 #include "gpio_manager.h"
@@ -33,6 +35,10 @@ BUILD_ASSERT(sizeof(crypto_packet_t) == 1171 + WC_MLDSA_65_SIG_SIZE,
              "crypto_packet_t must be packed (no padding)");
 
 /* ─── Stack Sizes ────────────────────────── */
+BUILD_ASSERT(CONFIG_WEARABLE_SENSOR_ON_SECONDS == 0 ||
+             CONFIG_WEARABLE_SENSOR_ON_SECONDS >= 8,
+             "Periodic sensing needs at least eight seconds for a full optical window");
+
 #define SENSOR_STACK_SIZE    4096
 #define CRYPTO_STACK_SIZE    32768
 #define BLE_STACK_SIZE       8192
@@ -64,6 +70,14 @@ static struct k_thread time_sync_thread;
  * ble_task applies it (that may write flash, so it must not run in BT context). */
 static uint8_t  rx_pk[WC_ML_KEM_768_PUBLIC_KEY_SIZE];
 static atomic_t rx_pk_pending = ATOMIC_INIT(0);
+K_SEM_DEFINE(ble_event, 0, 1);
+
+static void wake_ble_worker(void)
+{
+    if (IS_ENABLED(CONFIG_WEARABLE_EVENT_BLE)) {
+        k_sem_give(&ble_event);
+    }
+}
 
 static void on_ble_rx(const uint8_t *data, uint16_t len)
 {
@@ -81,6 +95,7 @@ static void on_ble_rx(const uint8_t *data, uint16_t len)
 
     memcpy(rx_pk, data, len);
     atomic_set(&rx_pk_pending, 1);
+    wake_ble_worker();
 }
 
 /* ─── Re-pair button ───────────────────────
@@ -152,7 +167,9 @@ static void led_task(void *arg1, void *arg2, void *arg3)
         k_msleep(100);
     }
 #endif
-}static void check_repair_button(void)
+}
+
+static void check_repair_button(void)
 {
 #if DT_NODE_HAS_STATUS(DT_ALIAS(sw0), okay)
     if (!gpio_is_ready_dt(&btn1) ||
@@ -180,19 +197,42 @@ static void sensor_task(void *arg1, void *arg2, void *arg3)
     ARG_UNUSED(arg2);
     ARG_UNUSED(arg3);
 
-    /* INT pin not wired: the sensor is polled */
     int64_t last_push = 0;
+    int64_t window_start = k_uptime_get();
 
     LOG_INF("Sensor task started");
-    /* (INT interrupt not used) */
 
     while (1)
     {
-        k_msleep(20);
+        if (CONFIG_WEARABLE_SENSOR_ON_SECONDS > 0 &&
+            k_uptime_get() - window_start >= CONFIG_WEARABLE_SENSOR_ON_SECONDS * MSEC_PER_SEC) {
+            int ret = sensor_manager_set_active(false);
+            if (ret == 0) {
+                atomic_set(&sensor_state, STATE_NO_FINGER);
+                k_sleep(K_SECONDS(CONFIG_WEARABLE_SENSOR_OFF_SECONDS));
+            } else {
+                LOG_WRN("Sensor shutdown failed (%d)", ret);
+            }
+            while ((ret = sensor_manager_set_active(true)) < 0) {
+                LOG_WRN("Sensor wake failed (%d)", ret);
+                k_sleep(K_SECONDS(1));
+            }
+            window_start = k_uptime_get();
+        }
 
+        if (IS_ENABLED(CONFIG_WEARABLE_SENSOR_IRQ)) {
+            /* Service even without an IRQ, before 32 frames accumulate. */
+            k_sem_take(interrupt_manager_get_sem(), K_MSEC(24000 / MAX30102_SAMPLE_HZ));
+        } else {
+            k_msleep(20);
+        }
+
+        measurement_gpio_set(MEASUREMENT_SENSOR, true);
         sensor_data_t data = sensor_manager_read();
+        measurement_gpio_set(MEASUREMENT_SENSOR, false);
 
         /* status LEDs follow what the sensor is doing */
+        if (IS_ENABLED(CONFIG_WEARABLE_STATUS_LEDS))
         {
             sensor_debug_t dbg;
 
@@ -202,14 +242,15 @@ static void sensor_task(void *arg1, void *arg2, void *arg3)
                                   : (dbg.finger ? STATE_MEASURING : STATE_NO_FINGER));
         }
 
-        if (!data.valid)
+        if (IS_ENABLED(CONFIG_WEARABLE_SENSOR_ONLY) || !data.valid ||
+            (IS_ENABLED(CONFIG_WEARABLE_LOW_POWER) && !ble_manager_is_ready()))
         {
             /* no valid reading yet: stay quiet */
             continue;
         }
 
-        /* Signing + BLE take about 1 s per packet: one packet every 2 s is plenty */
-        if (k_uptime_get() - last_push < 2000)
+        /* Report opportunities are independent of the optical sample rate. */
+        if (k_uptime_get() - last_push < CONFIG_WEARABLE_REPORT_SECONDS * MSEC_PER_SEC)
         {
             continue;
         }
@@ -285,14 +326,17 @@ static void crypto_task(void *arg1, void *arg2, void *arg3)
 
         LOG_INF("Encrypting sensor data...");
 
+        measurement_crypto_set(MEASUREMENT_CRYPTO_PIPELINE, true);
         int ret = crypto_manager_encrypt_sensor_data(&data, &packet);
         if (ret < 0)
         {
+            measurement_crypto_set(MEASUREMENT_CRYPTO_PIPELINE, false);
             LOG_ERR("Encryption failed: %d", ret);
             continue;
         }
 
         ret = crypto_manager_sign_packet(&packet);
+        measurement_crypto_set(MEASUREMENT_CRYPTO_PIPELINE, false);
         if (ret < 0)
         {
             LOG_ERR("Signing failed: %d", ret);
@@ -304,6 +348,8 @@ static void crypto_task(void *arg1, void *arg2, void *arg3)
         if (k_msgq_put(&crypto_queue, &packet, K_NO_WAIT) < 0)
         {
             LOG_WRN("Crypto queue full, dropping packet");
+        } else {
+            wake_ble_worker();
         }
     }
 }
@@ -323,13 +369,27 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
     static crypto_packet_t packet;   /* static: keep 4.5 KB off the stack */
     static uint8_t dpk_msg[4 + 2048];
     bool dpk_sent = false;
+    size_t cached_dpk_len = 0;
+    uint32_t generation = 0;
+    bool retry_dpk = false;
 
     LOG_INF("BLE task started");
 
     while (1)
     {
-        /* Wake every 200 ms so a newly received server key gets applied promptly */
-        int got = k_msgq_get(&crypto_queue, &packet, K_MSEC(200));
+        if (IS_ENABLED(CONFIG_WEARABLE_EVENT_BLE)) {
+            if (k_msgq_num_used_get(&crypto_queue) == 0) {
+                k_sem_take(&ble_event, retry_dpk ? K_MSEC(200) : K_FOREVER);
+            }
+        }
+        int got = k_msgq_get(&crypto_queue, &packet,
+                            IS_ENABLED(CONFIG_WEARABLE_EVENT_BLE) ? K_NO_WAIT : K_MSEC(200));
+        uint32_t current_generation = ble_manager_connection_generation();
+        if (generation != current_generation) {
+            generation = current_generation;
+            dpk_sent = false;
+        }
+        retry_dpk = false;
 
         if (atomic_get(&rx_pk_pending))
         {
@@ -352,15 +412,22 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
         }
         else if (!dpk_sent)
         {
-            size_t l = sizeof(dpk_msg) - 4;
-
-            memcpy(dpk_msg, "DPK\0", 4);
-            crypto_manager_get_mldsa_public_key(dpk_msg + 4, &l);
+            size_t l = cached_dpk_len;
+            if (l == 0) {
+                l = sizeof(dpk_msg) - 4;
+                memcpy(dpk_msg, "DPK\0", 4);
+                crypto_manager_get_mldsa_public_key(dpk_msg + 4, &l);
+                if (IS_ENABLED(CONFIG_WEARABLE_CACHE_WATCH_DPK)) {
+                    cached_dpk_len = l;
+                }
+            }
 
             if (l > 0 && ble_manager_send_data(dpk_msg, 4 + l) == 0)
             {
                 LOG_INF("Watch ML-DSA public key sent (%u B)", (unsigned)l);
                 dpk_sent = true;
+            } else if (l > 0) {
+                retry_dpk = true;
             }
         }
 
@@ -370,15 +437,17 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
         }
 
 #if BLE_SEND_ENABLED
-        if (!ble_manager_is_ready())
+        if (!ble_manager_is_ready() || !dpk_sent)
         {
             LOG_WRN("No subscribed laptop, packet dropped (seq=%u)",
                     packet.seq_number);
             continue;
         }
 
+        measurement_gpio_set(MEASUREMENT_BLE_SUBMIT, true);
         int ret = ble_manager_send_data((const uint8_t *)&packet,
                                         sizeof(packet));
+        measurement_gpio_set(MEASUREMENT_BLE_SUBMIT, false);
         if (ret < 0)
         {
             LOG_ERR("BLE send failed (%d)", ret);
@@ -387,12 +456,16 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
         {
             LOG_INF("Packet sent (seq=%u, %u bytes)",
                     packet.seq_number, (unsigned)sizeof(packet));
-            gpio_led_toggle();
+            if (IS_ENABLED(CONFIG_WEARABLE_STATUS_LEDS)) {
+                gpio_led_toggle();
+            }
         }
 #else
         LOG_INF("[TEST] packet ready (seq=%u), BLE skipped",
                 packet.seq_number);
-        gpio_led_toggle();
+        if (IS_ENABLED(CONFIG_WEARABLE_STATUS_LEDS)) {
+            gpio_led_toggle();
+        }
 #endif
     }
 }
@@ -417,22 +490,32 @@ static void time_sync_task(void *arg1, void *arg2, void *arg3)
 }
 
 /* ─── Start All Tasks ────────────────────── */
-void start_tasks(void)
+void start_tasks(bool sensor_ready)
 {
     LOG_INF("Starting all tasks...");
     LOG_INF("crypto_packet_t = %u bytes (sig area %u)",
             (unsigned)sizeof(crypto_packet_t),
             (unsigned)WC_MLDSA_65_SIG_SIZE);
 
-    check_repair_button();
+    if (IS_ENABLED(CONFIG_WEARABLE_FULL)) {
+        check_repair_button();
+    }
 
     ble_manager_register_rx_cb(on_ble_rx);
+    ble_manager_register_state_cb(wake_ble_worker);
+    wake_ble_worker();
 
-    k_thread_create(&sensor_thread, sensor_stack,
-                    K_THREAD_STACK_SIZEOF(sensor_stack),
-                    SENSOR_ENTRY, NULL, NULL, NULL,
-                    SENSOR_PRIORITY, 0, K_NO_WAIT);
-    k_thread_name_set(&sensor_thread, "sensor_task");
+    if (sensor_ready || HW_TEST_MODE) {
+        k_thread_create(&sensor_thread, sensor_stack,
+                        K_THREAD_STACK_SIZEOF(sensor_stack),
+                        SENSOR_ENTRY, NULL, NULL, NULL,
+                        SENSOR_PRIORITY, 0, K_NO_WAIT);
+        k_thread_name_set(&sensor_thread, "sensor_task");
+    }
+
+    if (!IS_ENABLED(CONFIG_WEARABLE_FULL)) {
+        return;
+    }
 
     k_thread_create(&crypto_thread, crypto_stack,
                     K_THREAD_STACK_SIZEOF(crypto_stack),
@@ -446,17 +529,21 @@ void start_tasks(void)
                     BLE_PRIORITY, 0, K_NO_WAIT);
     k_thread_name_set(&ble_thread, "ble_task");
 
-    k_thread_create(&time_sync_thread, time_sync_stack,
-                    K_THREAD_STACK_SIZEOF(time_sync_stack),
-                    time_sync_task, NULL, NULL, NULL,
-                    TIME_SYNC_PRIORITY, 0, K_NO_WAIT);
-    k_thread_name_set(&time_sync_thread, "time_sync_task");
+    if (IS_ENABLED(CONFIG_WEARABLE_DEBUG_WAKEUPS)) {
+        k_thread_create(&time_sync_thread, time_sync_stack,
+                        K_THREAD_STACK_SIZEOF(time_sync_stack),
+                        time_sync_task, NULL, NULL, NULL,
+                        TIME_SYNC_PRIORITY, 0, K_NO_WAIT);
+        k_thread_name_set(&time_sync_thread, "time_sync_task");
+    }
 
-    k_thread_create(&led_thread, led_stack,
-                    K_THREAD_STACK_SIZEOF(led_stack),
-                    led_task, NULL, NULL, NULL,
-                    LED_PRIORITY, 0, K_NO_WAIT);
-    k_thread_name_set(&led_thread, "led_task");
+    if (IS_ENABLED(CONFIG_WEARABLE_STATUS_LEDS)) {
+        k_thread_create(&led_thread, led_stack,
+                        K_THREAD_STACK_SIZEOF(led_stack),
+                        led_task, NULL, NULL, NULL,
+                        LED_PRIORITY, 0, K_NO_WAIT);
+        k_thread_name_set(&led_thread, "led_task");
+    }
 
     LOG_INF("All tasks started");
 }

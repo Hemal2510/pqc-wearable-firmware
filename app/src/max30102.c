@@ -1,4 +1,5 @@
 #include <zephyr/kernel.h>
+#include <zephyr/drivers/i2c.h>
 #include <zephyr/logging/log.h>
 #include <stdbool.h>
 
@@ -66,7 +67,7 @@ int max30102_init(void)
     k_msleep(10);
 
     ret = write_reg(MAX30102_REG_FIFO_CONFIG,
-                    MAX30102_FIFO_CONFIG_VAL);
+                    IS_ENABLED(CONFIG_WEARABLE_SENSOR_IRQ) ? 0x0f : MAX30102_FIFO_CONFIG_VAL);
     if (ret < 0)
     {
         LOG_ERR("FIFO config failed");
@@ -82,7 +83,9 @@ int max30102_init(void)
     }
 
     ret = write_reg(MAX30102_REG_SPO2_CONFIG,
-                    MAX30102_SPO2_CONFIG_VAL);
+                    (MAX30102_SPO2_CONFIG_VAL & 0xe0) |
+                    (CONFIG_WEARABLE_SENSOR_RATE_CODE << 2) |
+                    CONFIG_WEARABLE_SENSOR_PULSE_CODE);
     if (ret < 0)
     {
         LOG_ERR("SpO2 config failed");
@@ -90,7 +93,7 @@ int max30102_init(void)
     }
 
     ret = write_reg(MAX30102_REG_LED1_PA,
-                    MAX30102_LED_POWER);
+                    CONFIG_WEARABLE_SENSOR_LED);
     if (ret < 0)
     {
         LOG_ERR("LED1 power config failed");
@@ -98,7 +101,7 @@ int max30102_init(void)
     }
 
     ret = write_reg(MAX30102_REG_LED2_PA,
-                    MAX30102_LED_POWER);
+                    CONFIG_WEARABLE_SENSOR_LED);
     if (ret < 0)
     {
         LOG_ERR("LED2 power config failed");
@@ -106,7 +109,7 @@ int max30102_init(void)
     }
 
     ret = write_reg(MAX30102_REG_INT_ENABLE1,
-                    MAX30102_INT_PPG_RDY);
+                    IS_ENABLED(CONFIG_WEARABLE_SENSOR_IRQ) ? 0x80 : MAX30102_INT_PPG_RDY);
     if (ret < 0)
     {
         LOG_ERR("Interrupt enable failed");
@@ -191,4 +194,56 @@ void max30102_clear_interrupt(void)
 bool max30102_data_ready(void)
 {
     return data_ready_flag;
+}
+static int reset_fifo(void)
+{
+    const uint8_t reset[] = {MAX30102_REG_FIFO_WR_PTR, 0, 0, 0};
+    return i2c_write(i2c_manager_get_dev(), reset, sizeof(reset), MAX30102_I2C_ADDR);
+}
+
+int max30102_set_active(bool active)
+{
+    if (active) {
+        int ret = reset_fifo();
+        if (ret < 0) {
+            return ret;
+        }
+        max30102_clear_interrupt();
+    }
+    return write_reg(MAX30102_REG_MODE_CONFIG, MAX30102_MODE_SPO2 | (active ? 0 : 0x80));
+}
+
+static uint32_t decode_channel(const uint8_t *raw)
+{
+    return ((uint32_t)(raw[0] & 3) << 16) | ((uint32_t)raw[1] << 8) | raw[2];
+}
+
+int max30102_read_batch(struct max30102_sample *samples)
+{
+    uint8_t pointers[3];
+    uint8_t raw[(MAX30102_FIFO_DEPTH - 1) * MAX30102_BYTES_PER_SAMPLE];
+    int ret = read_regs(MAX30102_REG_FIFO_WR_PTR, pointers, sizeof(pointers));
+    if (ret < 0) {
+        return ret;
+    }
+    if (pointers[1] & (MAX30102_FIFO_DEPTH - 1)) {
+        ret = reset_fifo();
+        return ret < 0 ? ret : -EOVERFLOW;
+    }
+
+    unsigned count = (pointers[0] - pointers[2]) & (MAX30102_FIFO_DEPTH - 1);
+    if (count == 0) {
+        return 0;
+    }
+
+    ret = read_regs(MAX30102_REG_FIFO_DATA, raw, count * MAX30102_BYTES_PER_SAMPLE);
+    if (ret < 0) {
+        return ret;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        const uint8_t *frame = raw + i * MAX30102_BYTES_PER_SAMPLE;
+        samples[i].red = decode_channel(frame);
+        samples[i].ir = decode_channel(frame + 3);
+    }
+    return count;
 }

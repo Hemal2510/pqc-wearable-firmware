@@ -6,6 +6,7 @@
 
 #include "crypto_manager.h"
 #include "nvs_manager.h"
+#include "measurement_gpio.h"
 #include "ntt_accelerator.h"
 
 /* wolfSSL includes */
@@ -288,12 +289,16 @@ int crypto_manager_init(void)
     }
 
     nvs_manager_load_device_id(&device_id);
-    nvs_manager_load_seq_number(&seq_number);
+    ret = nvs_manager_load_seq_number(&seq_number);
+    if (ret < 0) {
+        return ret;
+    }
 
     LOG_INF("Device ID: %u  Seq: %u",
             device_id, seq_number);
 
-    ret = load_or_generate_keys();
+    ret = IS_ENABLED(CONFIG_WEARABLE_SKIP_LOCAL_KEM) ?
+          generate_dsa_keys() : load_or_generate_keys();
     if (ret != 0)
     {
         LOG_ERR("Key initialization failed: %d", ret);
@@ -418,6 +423,10 @@ int crypto_manager_unpair(void)
 void crypto_manager_get_device_public_key(uint8_t *pk_out,
                                           size_t  *len_out)
 {
+    if (IS_ENABLED(CONFIG_WEARABLE_SKIP_LOCAL_KEM)) {
+        *len_out = 0;
+        return;
+    }
     memcpy(pk_out, kyber_pk, KYBER768_PUBLIC_KEY_SIZE);
     *len_out = KYBER768_PUBLIC_KEY_SIZE;
 }
@@ -439,6 +448,7 @@ void crypto_manager_get_mldsa_public_key(uint8_t *pk_out,
     *len_out = len;
 }
 
+/* The mutex covers the key object and its matching pinned bytes. */
 /* ─── Encrypt Sensor Data ──────────────────
  * ML-KEM encapsulate -> HKDF-SHA256 -> ChaCha20-Poly1305
  * AAD = header (device_id | seq | timestamp)
@@ -453,12 +463,14 @@ int crypto_manager_encrypt_sensor_data(
     uint8_t key[32];
     uint8_t nonce[12];
     uint8_t plain[16];
-    uint8_t aad[12];
+    crypto_status = CRYPTO_PROCESSING;
+    measurement_crypto_set(MEASUREMENT_CRYPTO_KEM, true);
 #ifdef CONFIG_WEARABLE_MLKEM_PUBLIC_CACHE
     k_mutex_lock(&server_key_lock, K_FOREVER);
     if (!server_pk_loaded) {
         k_mutex_unlock(&server_key_lock);
-        return -EACCES;
+        ret = -EACCES;
+        goto kem_done;
     }
     crypto_status = CRYPTO_PROCESSING;
     ret = 0;
@@ -477,7 +489,8 @@ int crypto_manager_encrypt_sensor_data(
     if (!server_pk_loaded)
     {
         LOG_ERR("Server public key not set");
-        return -EACCES;
+        ret = -EACCES;
+        goto kem_done;
     }
 
     crypto_status = CRYPTO_PROCESSING;
@@ -489,7 +502,7 @@ int crypto_manager_encrypt_sensor_data(
     if (ret != 0)
     {
         LOG_ERR("Server key init failed: %d", ret);
-        goto error;
+        goto kem_done;
     }
 
     ret = wc_MlKemKey_DecodePublicKey(&server_key,
@@ -499,7 +512,7 @@ int crypto_manager_encrypt_sensor_data(
     {
         LOG_ERR("Server key decode failed: %d", ret);
         wc_MlKemKey_Free(&server_key);
-        goto error;
+        goto kem_done;
     }
 
     ret = wc_MlKemKey_Encapsulate(&server_key,
@@ -509,21 +522,30 @@ int crypto_manager_encrypt_sensor_data(
     wc_MlKemKey_Free(&server_key);
 #endif
 
-    if (ret != 0)
-    {
+kem_done:
+    measurement_crypto_set(MEASUREMENT_CRYPTO_KEM, false);
+    if (ret != 0) {
         LOG_ERR("Encapsulation failed: %d", ret);
         goto error;
     }
 
     /* Header first: it is authenticated (AAD) and signed */
-    nvs_manager_increment_seq(&seq_number);
+    measurement_crypto_set(MEASUREMENT_CRYPTO_NVS, true);
+    ret = nvs_manager_increment_seq(&seq_number);
+    measurement_crypto_set(MEASUREMENT_CRYPTO_NVS, false);
+    if (ret < 0) {
+        LOG_ERR("Sequence persistence failed: %d", ret);
+        goto error;
+    }
     packet->device_id      = device_id;
     packet->seq_number     = seq_number;
     packet->timestamp      = k_uptime_get_32();
     packet->ciphertext_len = WC_ML_KEM_768_CIPHER_TEXT_SIZE;
 
+    measurement_crypto_set(MEASUREMENT_CRYPTO_HKDF, true);
     ret = derive_aead(shared_secret, packet->device_id,
                       packet->seq_number, key, nonce);
+    measurement_crypto_set(MEASUREMENT_CRYPTO_HKDF, false);
     if (ret != 0)
     {
         LOG_ERR("HKDF failed: %d", ret);
@@ -539,13 +561,13 @@ int crypto_manager_encrypt_sensor_data(
     plain[5] = (data->raw_ir >> 8)     & 0xFF;
     plain[6] = (data->raw_ir)          & 0xFF;
 
-    memcpy(aad, packet, 12);   /* device_id | seq | timestamp */
-
+    measurement_crypto_set(MEASUREMENT_CRYPTO_AEAD, true);
     ret = wc_ChaCha20Poly1305_Encrypt(key, nonce,
-                                      aad, sizeof(aad),
+                                      (const uint8_t *)packet, 12,
                                       plain, sizeof(plain),
                                       packet->encrypted_data,        /* 16 B ciphertext */
                                       packet->encrypted_data + 16);  /* 16 B tag */
+    measurement_crypto_set(MEASUREMENT_CRYPTO_AEAD, false);
     if (ret != 0)
     {
         LOG_ERR("ChaCha20-Poly1305 failed: %d", ret);
@@ -569,6 +591,8 @@ int crypto_manager_encrypt_sensor_data(
 error:
     secure_zero(shared_secret, sizeof(shared_secret));
     secure_zero(key, sizeof(key));
+    secure_zero(nonce, sizeof(nonce));
+    secure_zero(plain, sizeof(plain));
     crypto_status = CRYPTO_ERROR;
     packet->valid = false;
     return ret;
@@ -596,6 +620,7 @@ int crypto_manager_sign_packet(crypto_packet_t *packet)
     memcpy(msg + n, packet->encrypted_data, packet->data_len);
     n += packet->data_len;
 
+    measurement_crypto_set(MEASUREMENT_CRYPTO_SIGN, true);
     ret = wc_MlDsaKey_SignCtx(&dsa_key,
                               NULL, 0,
                               packet->signature,
@@ -603,6 +628,7 @@ int crypto_manager_sign_packet(crypto_packet_t *packet)
                               msg,
                               (word32)n,
                               &rng);
+    measurement_crypto_set(MEASUREMENT_CRYPTO_SIGN, false);
     if (ret != 0)
     {
         LOG_ERR("ML-DSA signing failed: %d", ret);

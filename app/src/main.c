@@ -2,6 +2,7 @@
 #include <zephyr/logging/log.h>
 
 #include "tasks.h"
+#include "measurement_gpio.h"
 #include "gpio_manager.h"
 #include "spi_manager.h"
 #include "uart_manager.h"
@@ -223,7 +224,8 @@ int main(void)
 {
     int ret;
 
-    if (fpga_timing_init()) {
+    if ((FPGA_BRINGUP || IS_ENABLED(CONFIG_WEARABLE_MLKEM_CACHE_BENCH) ||
+         IS_ENABLED(CONFIG_WEARABLE_FPGA_OFFLOAD)) && fpga_timing_init()) {
         LOG_WRN("FPGA TIMER2 unavailable; using the Zephyr system counter");
     }
 
@@ -245,13 +247,23 @@ int main(void)
     return 0;
 #endif
 
+#ifdef CONFIG_WEARABLE_MEASUREMENT
+    ret = measurement_gpio_init();
+    if (ret < 0) {
+        return ret;
+    }
+    measurement_gpio_set(MEASUREMENT_INIT, true);
+#endif
+
     LOG_INF("=================================");
     LOG_INF("PQC Wearable Firmware Booting");
     LOG_INF("=================================");
 
     /* -- Hardware Layer -- */
     gpio_manager_init();
-    gpio_led_on();
+    if (IS_ENABLED(CONFIG_WEARABLE_STATUS_LEDS)) {
+        gpio_led_on();
+    }
 
 #if FPGA_BRINGUP
     fpga_bringup();   /* never returns */
@@ -261,79 +273,91 @@ int main(void)
     sensor_bringup();   /* never returns */
 #endif
 
+#ifdef CONFIG_SERIAL
     uart_manager_init();
+#endif
 
-    ret = i2c_manager_init();
-    if (ret < 0)
-    {
-        LOG_ERR("I2C init failed (%d)", ret);
-    }
-
-    ret = spi_manager_init();
-    if (ret < 0)
-    {
-        LOG_ERR("SPI init failed (%d)", ret);
-    }
-
-    /* -- Storage Layer -- */
-    ret = nvs_manager_init();
-    if (ret < 0)
-    {
-        LOG_ERR("NVS init failed (%d)", ret);
-        return -1;
-    }
-
-    /* -- Sensor Layer -- */
-    ret = sensor_manager_init();
-    if (ret < 0)
-    {
-        LOG_WRN("Sensor init failed (%d) - continuing", ret);
-    }
-
-    /* -- FPGA Accelerator -- */
-    if (IS_ENABLED(CONFIG_WEARABLE_FPGA_OFFLOAD)) {
-        ret = ntt_accelerator_init();
+    bool sensor_ready = false;
+    if (IS_ENABLED(CONFIG_WEARABLE_FULL) || IS_ENABLED(CONFIG_WEARABLE_SENSOR_ONLY)) {
+        ret = i2c_manager_init();
         if (ret == 0) {
-            ret = select_configured_fpga_rate();
+            ret = sensor_manager_init();
         }
         if (ret == 0) {
-            fpga_mlkem_set_enabled(1);
+            sensor_ready = true;
+            interrupt_manager_init();
         } else {
-            LOG_WRN("FPGA accelerator unavailable (%d), using wolfSSL software", ret);
+            LOG_ERR("Sensor initialization failed (%d)", ret);
+            if (IS_ENABLED(CONFIG_WEARABLE_SENSOR_ONLY)) {
+                return ret;
+            }
         }
     }
 
-    /* -- Crypto Layer -- */
-    ret = crypto_manager_init();
-    if (ret < 0)
-    {
-        LOG_ERR("Crypto init failed (%d)", ret);
-        return -1;
-    }
 
-    /* -- Interrupt Layer -- */
-    interrupt_manager_init();
-    timer_manager_init();
+    if (IS_ENABLED(CONFIG_WEARABLE_FULL)) {
+        /* -- Storage Layer -- */
+        ret = nvs_manager_init();
+        if (ret < 0)
+        {
+            LOG_ERR("NVS init failed (%d)", ret);
+            return -1;
+        }
+
+
+        /* -- FPGA Accelerator -- */
+        if (IS_ENABLED(CONFIG_WEARABLE_FPGA_OFFLOAD)) {
+            ret = ntt_accelerator_init();
+            if (ret == 0) {
+                ret = select_configured_fpga_rate();
+            }
+            if (ret == 0) {
+                fpga_mlkem_set_enabled(1);
+            } else {
+                LOG_WRN("FPGA accelerator unavailable (%d), using wolfSSL software", ret);
+            }
+        }
+
+        /* -- Crypto Layer -- */
+        ret = crypto_manager_init();
+        if (ret < 0)
+        {
+            LOG_ERR("Crypto init failed (%d)", ret);
+            return -1;
+        }
+
+    }
+    if (IS_ENABLED(CONFIG_WEARABLE_DEBUG_WAKEUPS)) {
+        timer_manager_init();
+    }
 
     /* -- BLE Layer -- */
-    ret = ble_manager_init();
-    if (ret < 0)
-    {
-        LOG_ERR("BLE init failed (%d)", ret);
-        return -1;
+    if (IS_ENABLED(CONFIG_WEARABLE_FULL) || IS_ENABLED(CONFIG_WEARABLE_BLE_ONLY)) {
+        ret = ble_manager_init();
+        if (ret < 0)
+        {
+            LOG_ERR("BLE init failed (%d)", ret);
+            return -1;
+        }
     }
 
-    gpio_led_off();
+    if (IS_ENABLED(CONFIG_WEARABLE_STATUS_LEDS)) {
+        gpio_led_off();
+    }
 
     LOG_INF("=================================");
     LOG_INF("System Initialization Complete");
     LOG_INF("=================================");
 
-    /* -- Start RTOS Threads -- */
-    start_tasks();
+    measurement_gpio_set(MEASUREMENT_INIT, false);
 
-    /* Main thread sleeps forever */
-    while (1)
+    /* -- Start RTOS Threads -- */
+    if (IS_ENABLED(CONFIG_WEARABLE_FULL) || IS_ENABLED(CONFIG_WEARABLE_SENSOR_ONLY)) {
+        start_tasks(sensor_ready);
+    }
+
+    /* Keep the old diagnostic cadence only when requested. */
+    while (IS_ENABLED(CONFIG_WEARABLE_DEBUG_WAKEUPS))
     {
         k_sleep(K_SECONDS(10));
     }

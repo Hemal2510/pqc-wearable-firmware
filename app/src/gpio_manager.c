@@ -36,12 +36,13 @@ void gpio_manager_init(void)
         return;
     }
 
-    ret = gpio_pin_configure_dt(&led,
-                                GPIO_OUTPUT_INACTIVE);
-    if (ret < 0)
-    {
-        LOG_ERR("Failed to configure LED GPIO");
-        return;
+    if (IS_ENABLED(CONFIG_WEARABLE_STATUS_LEDS) ||
+        IS_ENABLED(CONFIG_WEARABLE_FPGA_BENCH)) {
+        ret = gpio_pin_configure_dt(&led, GPIO_OUTPUT_INACTIVE);
+        if (ret < 0) {
+            LOG_ERR("Failed to configure LED GPIO");
+            return;
+        }
     }
 
     /* ── Get GPIO0 port ── */
@@ -54,16 +55,15 @@ void gpio_manager_init(void)
     }
 
     /* ── MAX30102 INT pin setup ── */
-    ret = gpio_pin_configure(gpio0_port,
-                             MAX30102_INT_PIN,
-                             MAX30102_INT_FLAGS);
-    if (ret < 0)
-    {
-        LOG_ERR("Failed to configure MAX30102 INT pin");
-        return;
+    if (IS_ENABLED(CONFIG_WEARABLE_SENSOR_IRQ)) {
+        ret = gpio_pin_configure(gpio0_port, MAX30102_INT_PIN, MAX30102_INT_FLAGS);
+        if (ret < 0) {
+            LOG_ERR("Failed to configure MAX30102 INT pin");
+        }
     }
 
     /* ── FPGA DONE pin setup ── */
+#ifdef CONFIG_WEARABLE_FPGA_DONE_IRQ
     ret = gpio_pin_configure(gpio0_port,
                              FPGA_DONE_PIN,
                              FPGA_DONE_FLAGS);
@@ -73,6 +73,7 @@ void gpio_manager_init(void)
         return;
     }
 
+#endif
     LOG_INF("GPIO Manager Initialized");
 }
 

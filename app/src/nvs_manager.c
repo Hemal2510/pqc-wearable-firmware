@@ -192,7 +192,7 @@ int nvs_manager_load_seq_number(uint32_t *seq)
                        NVS_ID_SEQ_NUMBER,
                        seq,
                        sizeof(*seq));
-    if (ret < 0)
+    if (ret == -ENOENT)
     {
         /* First boot — start from 0 */
         *seq = 0;
@@ -200,6 +200,9 @@ int nvs_manager_load_seq_number(uint32_t *seq)
         return 0;
     }
 
+    if (ret != sizeof(*seq)) {
+        return ret < 0 ? ret : -EIO;
+    }
     LOG_INF("Sequence number loaded: %u", *seq);
     return 0;
 }
@@ -215,8 +218,10 @@ int nvs_manager_increment_seq(uint32_t *new_seq)
         return ret;
     }
 
+    if (current == UINT32_MAX) {
+        return -EOVERFLOW;
+    }
     current++;
-    *new_seq = current;
 
     ret = nvs_manager_save_seq_number(current);
     if (ret < 0)
@@ -224,6 +229,7 @@ int nvs_manager_increment_seq(uint32_t *new_seq)
         return ret;
     }
 
+    *new_seq = current;
     return 0;
 }
 
