@@ -8,8 +8,6 @@
 /* Max size of one *message* (before chunking). Must hold crypto_packet_t (~4.5 KB) */
 #define BLE_MAX_PACKET_SIZE    5120
 
-/* Set to 0 once real packets are sent from tasks.c */
-#define BLE_SELFTEST           1
 
 /* ─── RX Callback Type ───────────────────── */
 /* Called with a fully reassembled message, from the BT RX context.
@@ -39,6 +37,9 @@ bool ble_manager_is_connected(void);
 /* Connected AND client has enabled notifications */
 bool ble_manager_is_ready(void);
 
+int ble_manager_send_for_generation(const uint8_t *data, uint16_t len,
+                                    uint32_t expected_generation);
+uint16_t ble_manager_att_mtu(void);
 void ble_manager_disconnect(void);
 
 #endif

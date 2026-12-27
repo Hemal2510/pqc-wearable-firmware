@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+uint32_t crypto_manager_device_id(void);
+
 #include <zephyr/toolchain.h>
 
 #include <wolfssl/wolfcrypt/wc_mlkem.h>

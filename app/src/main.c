@@ -131,7 +131,8 @@ int main(void)
 #endif
 
     bool sensor_ready = false;
-    if (IS_ENABLED(CONFIG_WEARABLE_FULL) || IS_ENABLED(CONFIG_WEARABLE_SENSOR_ONLY)) {
+    if (!IS_ENABLED(CONFIG_WEARABLE_SYNTHETIC_SENSOR) &&
+        (IS_ENABLED(CONFIG_WEARABLE_FULL) || IS_ENABLED(CONFIG_WEARABLE_SENSOR_ONLY))) {
         ret = i2c_manager_init();
         if (ret == 0) {
             ret = sensor_manager_init();

@@ -36,9 +36,11 @@ config WEARABLE_CACHE_WATCH_DPK
 
 config WEARABLE_REPORT_SECONDS
     int "Minimum interval between report opportunities"
-    range 2 60
-    default 20 if WEARABLE_LOW_POWER
-    default 2
+    range 1 60
+    default 15
+
+config WEARABLE_SYNTHETIC_SENSOR
+    bool "Generate labeled synthetic measurements for bench testing"
 
 config WEARABLE_SENSOR_BURST
     bool "Read multiple optical frames per I2C transfer"

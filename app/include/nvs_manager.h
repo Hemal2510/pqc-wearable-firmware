@@ -13,6 +13,8 @@
 #define NVS_ID_KYBER_SK         3
 #define NVS_ID_SEQ_NUMBER       4
 #define NVS_ID_SERVER_PK        5
+#define NVS_ID_MLDSA_SEED       6
+#define MLDSA_SEED_SIZE         32
 
 /* ─── Kyber Key Sizes (Kyber-768) ────────── */
 #define KYBER_PUBLIC_KEY_SIZE   WC_ML_KEM_768_PUBLIC_KEY_SIZE
@@ -25,6 +27,8 @@ int nvs_manager_init(void);
 /* ─── Device ID ──────────────────────────── */
 int nvs_manager_save_device_id(uint32_t id);
 int nvs_manager_load_device_id(uint32_t *id);
+int nvs_manager_load_mldsa_seed(uint8_t seed[MLDSA_SEED_SIZE]);
+int nvs_manager_save_mldsa_seed(const uint8_t seed[MLDSA_SEED_SIZE]);
 
 /* ─── Kyber Keys ─────────────────────────── */
 int nvs_manager_save_kyber_pk(const uint8_t *pk,

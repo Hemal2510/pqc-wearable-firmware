@@ -1,6 +1,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/drivers/gpio.h>
 #include <string.h>
 
@@ -21,7 +22,7 @@ LOG_MODULE_REGISTER(tasks_module, LOG_LEVEL_INF);
  * The server public key comes from the laptop over BLE (RX characteristic)
  * and is pinned on first use (see crypto_manager_set_server_pk).
  */
-#define HW_TEST_MODE     0
+#define HW_TEST_MODE     IS_ENABLED(CONFIG_WEARABLE_SYNTHETIC_SENSOR)
 #define BLE_SEND_ENABLED 1
 
 #if HW_TEST_MODE
@@ -51,8 +52,22 @@ BUILD_ASSERT(CONFIG_WEARABLE_SENSOR_ON_SECONDS == 0 ||
 #define TIME_SYNC_PRIORITY 6
 
 /* ─── Message Queues ─────────────────────── */
-K_MSGQ_DEFINE(sensor_queue, sizeof(sensor_data_t), 4, 4);
-K_MSGQ_DEFINE(crypto_queue, sizeof(crypto_packet_t), 2, 4);
+struct sensor_report {
+    sensor_data_t data;
+    uint32_t generation;
+};
+
+struct outgoing_report {
+    crypto_packet_t packet;
+    uint32_t generation;
+};
+
+K_MSGQ_DEFINE(sensor_queue, sizeof(struct sensor_report), 1, 4);
+K_MSGQ_DEFINE(crypto_queue, sizeof(struct outgoing_report), 1, 4);
+static atomic_t provisioned_generation;
+static atomic_t announced_generation;
+static atomic_t sensor_valid;
+static uint32_t rx_pk_generation;
 
 /* ─── Thread Stacks ──────────────────────── */
 K_THREAD_STACK_DEFINE(sensor_stack, SENSOR_STACK_SIZE);
@@ -94,6 +109,7 @@ static void on_ble_rx(const uint8_t *data, uint16_t len)
     }
 
     memcpy(rx_pk, data, len);
+    rx_pk_generation = ble_manager_connection_generation();
     atomic_set(&rx_pk_pending, 1);
     wake_ble_worker();
 }
@@ -186,6 +202,34 @@ static void check_repair_button(void)
 #endif
 }
 
+static void offer_reading(sensor_data_t data)
+{
+    static uint32_t last_generation;
+    static int64_t next_due;
+    bool changed = atomic_set(&sensor_valid, data.valid) != data.valid;
+    if (changed) {
+        LOG_INF("Sensor validity: %s", data.valid ? "valid" : "no valid sample");
+        wake_ble_worker();
+    }
+
+    uint32_t generation = ble_manager_connection_generation();
+    if (!data.valid || !ble_manager_is_ready() ||
+        generation != (uint32_t)atomic_get(&announced_generation) ||
+        ble_manager_att_mtu() < 24)
+        return;
+
+    int64_t now = k_uptime_get();
+    if (last_generation == generation && now < next_due)
+        return;
+
+    struct sensor_report report = { .data = data, .generation = generation };
+    if (k_msgq_put(&sensor_queue, &report, K_NO_WAIT) == 0) {
+        last_generation = generation;
+        next_due = now + CONFIG_WEARABLE_REPORT_SECONDS * MSEC_PER_SEC;
+        LOG_INF("Report scheduled at %lld ms", (long long)now);
+    }
+}
+
 #if !HW_TEST_MODE
 /*
  * ─── Thread 1: Sensor Task ───────────────
@@ -197,7 +241,6 @@ static void sensor_task(void *arg1, void *arg2, void *arg3)
     ARG_UNUSED(arg2);
     ARG_UNUSED(arg3);
 
-    int64_t last_push = 0;
     int64_t window_start = k_uptime_get();
 
     LOG_INF("Sensor task started");
@@ -242,26 +285,8 @@ static void sensor_task(void *arg1, void *arg2, void *arg3)
                                   : (dbg.finger ? STATE_MEASURING : STATE_NO_FINGER));
         }
 
-        if (IS_ENABLED(CONFIG_WEARABLE_SENSOR_ONLY) || !data.valid ||
-            (IS_ENABLED(CONFIG_WEARABLE_LOW_POWER) && !ble_manager_is_ready()))
-        {
-            /* no valid reading yet: stay quiet */
-            continue;
-        }
-
-        /* Report opportunities are independent of the optical sample rate. */
-        if (k_uptime_get() - last_push < CONFIG_WEARABLE_REPORT_SECONDS * MSEC_PER_SEC)
-        {
-            continue;
-        }
-        last_push = k_uptime_get();
-
-        LOG_INF("Sensor: HR=%d SpO2=%d", data.heart_rate, data.spo2);
-
-        if (k_msgq_put(&sensor_queue, &data, K_NO_WAIT) < 0)
-        {
-            LOG_WRN("Sensor queue full, dropping sample");
-        }
+        if (!IS_ENABLED(CONFIG_WEARABLE_SENSOR_ONLY))
+            offer_reading(data);
     }
 }
 #endif /* !HW_TEST_MODE */
@@ -288,12 +313,9 @@ static void fake_sensor_task(void *arg1, void *arg2, void *arg3)
         data.spo2       = 96 + (n % 4);
         data.raw_ir     = 50000 + n;
 
-        k_msgq_put(&sensor_queue, &data, K_NO_WAIT);
-        LOG_INF("[TEST] fake sample pushed (HR=%u SpO2=%u)",
-                (unsigned)data.heart_rate, (unsigned)data.spo2);
-
+        offer_reading(data);
         n++;
-        k_sleep(K_SECONDS(5));
+        k_sleep(K_MSEC(20));
     }
 }
 #endif /* HW_TEST_MODE */
@@ -309,16 +331,17 @@ static void crypto_task(void *arg1, void *arg2, void *arg3)
     ARG_UNUSED(arg2);
     ARG_UNUSED(arg3);
 
-    sensor_data_t   data;
-    crypto_packet_t packet;
+    struct sensor_report report;
+    struct outgoing_report outgoing;
 
     LOG_INF("Crypto task started");
 
     while (1)
     {
-        k_msgq_get(&sensor_queue, &data, K_FOREVER);
+        k_msgq_get(&sensor_queue, &report, K_FOREVER);
 
-        if (!ble_manager_is_ready() || !crypto_manager_has_server_pk())
+        if (!ble_manager_is_ready() || report.generation != ble_manager_connection_generation() ||
+            report.generation != (uint32_t)atomic_get(&provisioned_generation))
         {
             LOG_INF("No subscribed laptop or not paired: sample skipped");
             continue;
@@ -327,7 +350,8 @@ static void crypto_task(void *arg1, void *arg2, void *arg3)
         LOG_INF("Encrypting sensor data...");
 
         measurement_crypto_set(MEASUREMENT_CRYPTO_PIPELINE, true);
-        int ret = crypto_manager_encrypt_sensor_data(&data, &packet);
+        outgoing.generation = report.generation;
+        int ret = crypto_manager_encrypt_sensor_data(&report.data, &outgoing.packet);
         if (ret < 0)
         {
             measurement_crypto_set(MEASUREMENT_CRYPTO_PIPELINE, false);
@@ -335,7 +359,7 @@ static void crypto_task(void *arg1, void *arg2, void *arg3)
             continue;
         }
 
-        ret = crypto_manager_sign_packet(&packet);
+        ret = crypto_manager_sign_packet(&outgoing.packet);
         measurement_crypto_set(MEASUREMENT_CRYPTO_PIPELINE, false);
         if (ret < 0)
         {
@@ -343,9 +367,9 @@ static void crypto_task(void *arg1, void *arg2, void *arg3)
             continue;
         }
 
-        LOG_INF("Packet encrypted and signed (seq=%u)", packet.seq_number);
+        LOG_INF("Packet encrypted and signed (seq=%u)", outgoing.packet.seq_number);
 
-        if (k_msgq_put(&crypto_queue, &packet, K_NO_WAIT) < 0)
+        if (k_msgq_put(&crypto_queue, &outgoing, K_NO_WAIT) < 0)
         {
             LOG_WRN("Crypto queue full, dropping packet");
         } else {
@@ -366,8 +390,9 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
     ARG_UNUSED(arg2);
     ARG_UNUSED(arg3);
 
-    static crypto_packet_t packet;   /* static: keep 4.5 KB off the stack */
-    static uint8_t dpk_msg[4 + 2048];
+    static struct outgoing_report outgoing;
+    static uint8_t dpk_msg[8 + WC_MLDSA_65_PUB_KEY_SIZE];
+    int last_status = -1;
     bool dpk_sent = false;
     size_t cached_dpk_len = 0;
     uint32_t generation = 0;
@@ -382,20 +407,24 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
                 k_sem_take(&ble_event, retry_dpk ? K_MSEC(200) : K_FOREVER);
             }
         }
-        int got = k_msgq_get(&crypto_queue, &packet,
+        int got = k_msgq_get(&crypto_queue, &outgoing,
                             IS_ENABLED(CONFIG_WEARABLE_EVENT_BLE) ? K_NO_WAIT : K_MSEC(200));
         uint32_t current_generation = ble_manager_connection_generation();
         if (generation != current_generation) {
             generation = current_generation;
+            last_status = -1;
             dpk_sent = false;
         }
         retry_dpk = false;
 
         if (atomic_get(&rx_pk_pending))
         {
-            int r = crypto_manager_set_server_pk(rx_pk, sizeof(rx_pk));
+            int r = -ENOTCONN;
+            if (rx_pk_generation == generation && ble_manager_is_ready())
+                r = crypto_manager_set_server_pk(rx_pk, sizeof(rx_pk));
             if (r == 0)
             {
+                atomic_set(&provisioned_generation, generation);
                 LOG_INF("Laptop public key accepted");
             }
             else
@@ -410,25 +439,37 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
         {
             dpk_sent = false;
         }
-        else if (!dpk_sent)
+        else if (!dpk_sent && generation == (uint32_t)atomic_get(&provisioned_generation))
         {
             size_t l = cached_dpk_len;
             if (l == 0) {
-                l = sizeof(dpk_msg) - 4;
+                l = sizeof(dpk_msg) - 8;
                 memcpy(dpk_msg, "DPK\0", 4);
-                crypto_manager_get_mldsa_public_key(dpk_msg + 4, &l);
+                sys_put_le32(crypto_manager_device_id(), dpk_msg + 4);
+                crypto_manager_get_mldsa_public_key(dpk_msg + 8, &l);
                 if (IS_ENABLED(CONFIG_WEARABLE_CACHE_WATCH_DPK)) {
                     cached_dpk_len = l;
                 }
             }
 
-            if (l > 0 && ble_manager_send_data(dpk_msg, 4 + l) == 0)
+            if (l > 0 && ble_manager_send_for_generation(dpk_msg, 8 + l, generation) == 0)
             {
                 LOG_INF("Watch ML-DSA public key sent (%u B)", (unsigned)l);
                 dpk_sent = true;
+                atomic_set(&announced_generation, generation);
             } else if (l > 0) {
                 retry_dpk = true;
             }
+        }
+
+        int status = atomic_get(&sensor_valid);
+        if (dpk_sent && status != last_status) {
+            uint8_t msg[] = {'W', 'S', 'T', '1', status, HW_TEST_MODE, 0, 0};
+            sys_put_le16(CONFIG_WEARABLE_REPORT_SECONDS, msg + 6);
+            if (ble_manager_send_for_generation(msg, sizeof(msg), generation) == 0)
+                last_status = status;
+            else
+                retry_dpk = true;
         }
 
         if (got != 0)
@@ -437,16 +478,16 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
         }
 
 #if BLE_SEND_ENABLED
-        if (!ble_manager_is_ready() || !dpk_sent)
+        if (!ble_manager_is_ready() || !dpk_sent || outgoing.generation != generation)
         {
             LOG_WRN("No subscribed laptop, packet dropped (seq=%u)",
-                    packet.seq_number);
+                    outgoing.packet.seq_number);
             continue;
         }
 
         measurement_gpio_set(MEASUREMENT_BLE_SUBMIT, true);
-        int ret = ble_manager_send_data((const uint8_t *)&packet,
-                                        sizeof(packet));
+        int ret = ble_manager_send_for_generation((const uint8_t *)&outgoing.packet,
+                                                  sizeof(outgoing.packet), outgoing.generation);
         measurement_gpio_set(MEASUREMENT_BLE_SUBMIT, false);
         if (ret < 0)
         {
@@ -455,14 +496,14 @@ static void ble_task(void *arg1, void *arg2, void *arg3)
         else
         {
             LOG_INF("Packet sent (seq=%u, %u bytes)",
-                    packet.seq_number, (unsigned)sizeof(packet));
+                    outgoing.packet.seq_number, (unsigned)sizeof(outgoing.packet));
             if (IS_ENABLED(CONFIG_WEARABLE_STATUS_LEDS)) {
                 gpio_led_toggle();
             }
         }
 #else
         LOG_INF("[TEST] packet ready (seq=%u), BLE skipped",
-                packet.seq_number);
+                outgoing.packet.seq_number);
         if (IS_ENABLED(CONFIG_WEARABLE_STATUS_LEDS)) {
             gpio_led_toggle();
         }

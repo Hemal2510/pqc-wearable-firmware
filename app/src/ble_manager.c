@@ -68,6 +68,7 @@ static const struct bt_data sd[] = {
 /* ─── State ──────────────────────────────── */
 static struct bt_conn *current_conn;
 static struct k_spinlock connection_lock;
+static atomic_t connection_generation;
 
 static struct bt_conn *ref_current_connection(void)
 {
@@ -76,7 +77,6 @@ static struct bt_conn *ref_current_connection(void)
     k_spin_unlock(&connection_lock, key);
     return conn;
 }
-static atomic_t connection_generation;
 static void (*state_callback)(void);
 
 void ble_manager_register_state_cb(void (*cb)(void))
@@ -233,6 +233,7 @@ static void on_mtu_updated(struct bt_conn *conn, uint16_t tx, uint16_t rx)
 {
     ARG_UNUSED(conn);
     LOG_INF("ATT MTU updated: tx=%u rx=%u", tx, rx);
+    signal_state_change();
 }
 
 static struct bt_gatt_cb gatt_callbacks = {
@@ -267,9 +268,9 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
     measurement_gpio_set(MEASUREMENT_CONNECTED, true);
     k_spinlock_key_t key = k_spin_lock(&connection_lock);
     current_conn = bt_conn_ref(conn);
+    atomic_inc(&connection_generation);
     k_spin_unlock(&connection_lock, key);
     rx_reset();
-    atomic_inc(&connection_generation);
     signal_state_change();
     LOG_INF("BLE Connected");
     if (IS_ENABLED(CONFIG_WEARABLE_LOW_DUTY_LINK)) {
@@ -363,8 +364,18 @@ bool ble_manager_is_ready(void)
 }
 
 /* ─── Send Data (chunked) ────────────────── */
-int ble_manager_send_data(const uint8_t *data,
-                          uint16_t       len)
+uint16_t ble_manager_att_mtu(void)
+{
+    struct bt_conn *conn = ref_current_connection();
+    if (conn == NULL)
+        return 0;
+    uint16_t mtu = bt_gatt_get_mtu(conn);
+    bt_conn_unref(conn);
+    return mtu;
+}
+
+int ble_manager_send_for_generation(const uint8_t *data, uint16_t len,
+                                    uint32_t expected_generation)
 {
     if (len == 0 || len > BLE_MAX_PACKET_SIZE)
     {
@@ -373,7 +384,11 @@ int ble_manager_send_data(const uint8_t *data,
     }
 
     k_mutex_lock(&tx_mutex, K_FOREVER);
-    struct bt_conn *conn = ref_current_connection();
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+    struct bt_conn *conn = current_conn &&
+                           expected_generation == ble_manager_connection_generation() ?
+                           bt_conn_ref(current_conn) : NULL;
+    k_spin_unlock(&connection_lock, key);
     int ret = 0;
     if (conn == NULL) {
         ret = -ENOTCONN;
@@ -409,7 +424,7 @@ int ble_manager_send_data(const uint8_t *data,
     }
 
     tx_msg_id++;
-    uint32_t generation = ble_manager_connection_generation();
+    int64_t retry_end = k_uptime_get() + 2000;
 
     for (uint16_t i = 0; i < total; i++)
     {
@@ -422,8 +437,6 @@ int ble_manager_send_data(const uint8_t *data,
         memcpy(&chunk_buf[CHUNK_HDR], &data[off], n);
 
         int tries = 0;
-        int64_t retry_end = IS_ENABLED(CONFIG_WEARABLE_BLE_PACED_RETRY) ?
-                            k_uptime_get() + 2000 : 0;
         do {
             ret = bt_gatt_notify(conn,
                                  &pqc_service.attrs[TX_VALUE_ATTR_IDX],
@@ -432,7 +445,7 @@ int ble_manager_send_data(const uint8_t *data,
             if (ret == -ENOMEM) {
                 if (IS_ENABLED(CONFIG_WEARABLE_BLE_PACED_RETRY) &&
                     (k_uptime_get() >= retry_end ||
-                     generation != ble_manager_connection_generation() ||
+                     expected_generation != ble_manager_connection_generation() ||
                      !ble_manager_is_connected())) {
                     break;
                 }
@@ -456,6 +469,12 @@ out:
     k_mutex_unlock(&tx_mutex);
     return ret;
 }
+
+int ble_manager_send_data(const uint8_t *data, uint16_t len)
+{
+    return ble_manager_send_for_generation(data, len, ble_manager_connection_generation());
+}
+
 
 /* ─── Test message: "TEST" + pattern + CRC32 ─ */
 int ble_manager_send_test(uint16_t len)

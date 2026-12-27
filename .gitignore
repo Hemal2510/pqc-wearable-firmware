@@ -85,3 +85,6 @@ app/server/server_state.json
 /power-benchmark/
 /power-control/
 /power-routine/
+
+__pycache__/
+/gateway-state/
