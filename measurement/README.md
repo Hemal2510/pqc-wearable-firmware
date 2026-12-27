@@ -146,4 +146,3 @@ Isolated crypto benchmarks, full lifecycle sequences, and synchronized
 device-to-server correlation are still pending. Synthetic samples and mock
 instrument tests verify software behavior. Source-meter operation and marker
 levels still require physical acceptance.
-
