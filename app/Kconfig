@@ -170,3 +170,11 @@ config WEARABLE_SEARCH_IR_THRESHOLD
 config WEARABLE_MEASUREMENT_SENSOR_DETAIL
     bool "Use P1.06 and P1.07 for burst sensor bus and estimator gates"
     depends on WEARABLE_MEASUREMENT && WEARABLE_SENSOR_BURST
+
+config WEARABLE_BLE_COMPLETION_RETRY
+    bool "Wake notification retries on Zephyr TX completion"
+    depends on BT
+
+config WEARABLE_BLE_PREFER_2M
+    bool "Request 2M PHY on connection"
+    depends on BT_USER_PHY_UPDATE

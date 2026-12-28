@@ -98,6 +98,16 @@ static void signal_state_change(void)
 static ble_rx_cb_t     rx_callback  = NULL;
 
 static K_MUTEX_DEFINE(tx_mutex);
+#ifdef CONFIG_WEARABLE_BLE_COMPLETION_RETRY
+static K_SEM_DEFINE(tx_completed, 0, 1);
+
+static void on_notification_complete(struct bt_conn *conn, void *user_data)
+{
+    ARG_UNUSED(conn);
+    ARG_UNUSED(user_data);
+    k_sem_give(&tx_completed);
+}
+#endif
 static uint8_t  tx_msg_id;
 static uint8_t  chunk_buf[CHUNK_BUF_SIZE];
 static uint8_t  test_buf[BLE_MAX_PACKET_SIZE];
@@ -272,6 +282,12 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
     atomic_inc(&connection_generation);
     signal_state_change();
     LOG_INF("BLE Connected");
+#ifdef CONFIG_WEARABLE_BLE_PREFER_2M
+    int phy_ret = bt_conn_le_phy_update(conn, BT_CONN_LE_PHY_PARAM_2M);
+    if (phy_ret) {
+        LOG_INF("2M PHY request unavailable (%d)", phy_ret);
+    }
+#endif
     if (IS_ENABLED(CONFIG_WEARABLE_LOW_DUTY_LINK)) {
         int ret = bt_conn_le_param_update(conn, BT_LE_CONN_PARAM(48, 80, 4, 500));
         if (ret) {
@@ -286,6 +302,9 @@ static void on_disconnected(struct bt_conn *conn,
     ARG_UNUSED(conn);
 
     measurement_gpio_set(MEASUREMENT_CONNECTED, false);
+#ifdef CONFIG_WEARABLE_BLE_COMPLETION_RETRY
+    k_sem_give(&tx_completed);
+#endif
     LOG_INF("BLE Disconnected (reason %d)", reason);
 
     k_spinlock_key_t key = k_spin_lock(&connection_lock);
@@ -308,10 +327,40 @@ static void on_recycled(void)
     }
 }
 
+static void on_link_parameters(struct bt_conn *conn, uint16_t interval,
+                               uint16_t latency, uint16_t timeout)
+{
+    ARG_UNUSED(conn);
+    LOG_INF("BLE link interval=%u latency=%u timeout=%u", interval, latency, timeout);
+}
+
+#if defined(CONFIG_BT_USER_PHY_UPDATE)
+static void on_phy_update(struct bt_conn *conn, struct bt_conn_le_phy_info *info)
+{
+    ARG_UNUSED(conn);
+    LOG_INF("BLE PHY tx=%u rx=%u", info->tx_phy, info->rx_phy);
+}
+#endif
+
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+static void on_data_length(struct bt_conn *conn, struct bt_conn_le_data_len_info *info)
+{
+    ARG_UNUSED(conn);
+    LOG_INF("BLE data length tx=%u rx=%u", info->tx_max_len, info->rx_max_len);
+}
+#endif
+
 BT_CONN_CB_DEFINE(conn_callbacks) = {
     .connected    = on_connected,
     .disconnected = on_disconnected,
     .recycled     = on_recycled,
+    .le_param_updated = on_link_parameters,
+#if defined(CONFIG_BT_USER_PHY_UPDATE)
+    .le_phy_updated = on_phy_update,
+#endif
+#if defined(CONFIG_BT_USER_DATA_LEN_UPDATE)
+    .le_data_len_updated = on_data_length,
+#endif
 };
 
 /* ─── Init ───────────────────────────────── */
@@ -410,6 +459,11 @@ int ble_manager_send_data(const uint8_t *data,
 
     tx_msg_id++;
     uint32_t generation = ble_manager_connection_generation();
+    const bool bounded_retry = IS_ENABLED(CONFIG_WEARABLE_BLE_PACED_RETRY) ||
+                               IS_ENABLED(CONFIG_WEARABLE_BLE_COMPLETION_RETRY);
+#ifdef CONFIG_WEARABLE_BLE_COMPLETION_RETRY
+    k_sem_reset(&tx_completed);
+#endif
 
     for (uint16_t i = 0; i < total; i++)
     {
@@ -422,21 +476,38 @@ int ble_manager_send_data(const uint8_t *data,
         memcpy(&chunk_buf[CHUNK_HDR], &data[off], n);
 
         int tries = 0;
-        int64_t retry_end = IS_ENABLED(CONFIG_WEARABLE_BLE_PACED_RETRY) ?
-                            k_uptime_get() + 2000 : 0;
+        int64_t retry_end = bounded_retry ? k_uptime_get() + 2000 : 0;
         do {
+            if (generation != ble_manager_connection_generation() || !ble_manager_is_connected()) {
+                ret = -ENOTCONN;
+                break;
+            }
+#ifdef CONFIG_WEARABLE_BLE_COMPLETION_RETRY
+            struct bt_gatt_notify_params notify = {
+                .attr = &pqc_service.attrs[TX_VALUE_ATTR_IDX],
+                .data = chunk_buf,
+                .len = n + CHUNK_HDR,
+                .func = on_notification_complete,
+            };
+            ret = bt_gatt_notify_cb(conn, &notify);
+#else
             ret = bt_gatt_notify(conn,
                                  &pqc_service.attrs[TX_VALUE_ATTR_IDX],
                                  chunk_buf,
                                  n + CHUNK_HDR);
+#endif
             if (ret == -ENOMEM) {
-                if (IS_ENABLED(CONFIG_WEARABLE_BLE_PACED_RETRY) &&
+                if (bounded_retry &&
                     (k_uptime_get() >= retry_end ||
                      generation != ble_manager_connection_generation() ||
                      !ble_manager_is_connected())) {
                     break;
                 }
+#ifdef CONFIG_WEARABLE_BLE_COMPLETION_RETRY
+                k_sem_take(&tx_completed, K_MSEC(retry_ms));
+#else
                 k_sleep(K_MSEC(retry_ms));
+#endif
             }
         } while (ret == -ENOMEM && ++tries < 400);
 
