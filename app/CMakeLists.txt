@@ -27,6 +27,7 @@ target_include_directories(app PRIVATE
 # ==========================================================
 target_sources(app PRIVATE
     src/crypto_entropy.c
+    src/report_kdf.c
 
     # wolfSSL
     ${WOLFSSL_DIR}/wolfcrypt/src/random.c

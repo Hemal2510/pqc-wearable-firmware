@@ -8,6 +8,7 @@
 #include "nvs_manager.h"
 #include "measurement_gpio.h"
 #include "resident_mlkem.h"
+#include "report_kdf.h"
 #include "ntt_accelerator.h"
 
 /* wolfSSL includes */
@@ -65,39 +66,6 @@ static bool is_all_zero(const uint8_t *p, size_t n)
 static uint32_t pk_fp(const uint8_t *pk, size_t len)
 {
     return crc32_ieee(pk, len);
-}
-
-static void put_le32(uint8_t *o, uint32_t v)
-{
-    o[0] = v & 0xFF;
-    o[1] = (v >> 8) & 0xFF;
-    o[2] = (v >> 16) & 0xFF;
-    o[3] = (v >> 24) & 0xFF;
-}
-
-/* key(32) + nonce(12) from the ML-KEM shared secret.
- * The laptop derives the same values (HKDF-SHA256, salt "PQCW-v1"). */
-static int derive_aead(const uint8_t *ss, uint32_t dev, uint32_t seq,
-                       uint8_t key[32], uint8_t nonce[12])
-{
-    static const uint8_t salt[] = { 'P', 'Q', 'C', 'W', '-', 'v', '1' };
-    uint8_t info[9 + 8];
-    uint8_t okm[44];
-
-    memcpy(info, "pqcw-aead", 9);
-    put_le32(info + 9,  dev);
-    put_le32(info + 13, seq);
-
-    int ret = wc_HKDF(WC_SHA256, ss, 32, salt, sizeof(salt),
-                      info, sizeof(info), okm, sizeof(okm));
-    if (ret == 0)
-    {
-        memcpy(key, okm, 32);
-        memcpy(nonce, okm + 32, 12);
-    }
-
-    secure_zero(okm, sizeof(okm));
-    return ret;
 }
 
 /* ─── Private: Generate Kyber Keys ──────── */
@@ -521,7 +489,7 @@ int crypto_manager_encrypt_sensor_data(
     packet->ciphertext_len = WC_ML_KEM_768_CIPHER_TEXT_SIZE;
 
     measurement_crypto_set(MEASUREMENT_CRYPTO_HKDF, true);
-    ret = derive_aead(shared_secret, packet->device_id,
+    ret = wearable_report_derive_aead(shared_secret, packet->device_id,
                       packet->seq_number, key, nonce);
     measurement_crypto_set(MEASUREMENT_CRYPTO_HKDF, false);
     if (ret != 0)

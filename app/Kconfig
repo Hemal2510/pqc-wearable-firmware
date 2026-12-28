@@ -123,7 +123,7 @@ config WEARABLE_CRYPTO_BENCHMARK
 
 config WEARABLE_BENCH_OPERATION
     int "Primitive (see crypto_benchmark.c)"
-    range 0 16
+    range 0 17
     default 3
     depends on WEARABLE_CRYPTO_BENCHMARK
 
