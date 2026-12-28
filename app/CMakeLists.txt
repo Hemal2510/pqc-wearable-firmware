@@ -73,3 +73,7 @@ else()
     target_sources_ifdef(CONFIG_SERIAL app PRIVATE src/uart_manager.c)
 endif()
 target_sources_ifdef(CONFIG_WEARABLE_MEASUREMENT app PRIVATE src/measurement_gpio.c)
+target_compile_definitions(app PRIVATE
+    $<$<BOOL:${CONFIG_WEARABLE_MLKEM_MATRIX_CACHE}>:WOLFSSL_MLKEM_CACHE_A>
+    $<$<BOOL:${CONFIG_WEARABLE_MLDSA_MATRIX_CACHE}>:WC_MLDSA_CACHE_MATRIX_A>
+)

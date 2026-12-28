@@ -145,3 +145,10 @@ config WEARABLE_BENCH_IDLE_MS
     default 100
     depends on WEARABLE_CRYPTO_BENCHMARK
 
+
+config WEARABLE_MLKEM_MATRIX_CACHE
+    bool "Retain wolfCrypt ML-KEM public matrix"
+    depends on WEARABLE_CACHE_SERVER_KEM || WEARABLE_CRYPTO_BENCHMARK
+
+config WEARABLE_MLDSA_MATRIX_CACHE
+    bool "Retain wolfCrypt ML-DSA public matrix"

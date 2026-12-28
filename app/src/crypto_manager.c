@@ -347,6 +347,19 @@ static int set_server_pk(const uint8_t *pk,
 
 K_MUTEX_DEFINE(server_pk_mutex);
 
+#ifdef CONFIG_WEARABLE_CACHE_SERVER_KEM
+static MlKemKey cached_server_key;
+static bool cached_server_key_ready;
+
+static void invalidate_server_key(void)
+{
+    if (cached_server_key_ready) {
+        wc_MlKemKey_Free(&cached_server_key);
+        cached_server_key_ready = false;
+    }
+}
+#endif
+
 int crypto_manager_set_server_pk(const uint8_t *pk, size_t len)
 {
     k_mutex_lock(&server_pk_mutex, K_FOREVER);
@@ -376,6 +389,9 @@ int crypto_manager_unpair(void)
     k_mutex_lock(&server_pk_mutex, K_FOREVER);
     int ret = nvs_manager_save_server_pk(zeros, sizeof(zeros));
     if (ret == 0) {
+#ifdef CONFIG_WEARABLE_CACHE_SERVER_KEM
+        invalidate_server_key();
+#endif
         secure_zero(server_pk, sizeof(server_pk));
         server_pk_loaded = false;
     }
@@ -421,28 +437,21 @@ void crypto_manager_get_mldsa_public_key(uint8_t *pk_out,
 static int encapsulate_for_server(uint8_t *ciphertext, uint8_t *secret)
 {
 #ifdef CONFIG_WEARABLE_CACHE_SERVER_KEM
-    static MlKemKey cached;
-    static uint8_t cached_pk[KYBER768_PUBLIC_KEY_SIZE];
-    static bool ready;
-    MlKemKey *key = &cached;
+    MlKemKey *key = &cached_server_key;
 #else
     MlKemKey local;
     MlKemKey *key = &local;
-    bool ready = false;
 #endif
     int ret = -EACCES;
 
     k_mutex_lock(&server_pk_mutex, K_FOREVER);
-#ifdef CONFIG_WEARABLE_CACHE_SERVER_KEM
-    if (ready && (!server_pk_loaded || memcmp(cached_pk, server_pk, sizeof(cached_pk)))) {
-        wc_MlKemKey_Free(key);
-        ready = false;
-    }
-#endif
     if (!server_pk_loaded) {
         goto out;
     }
-    if (!ready) {
+#ifdef CONFIG_WEARABLE_CACHE_SERVER_KEM
+    if (!cached_server_key_ready)
+#endif
+    {
         ret = wc_MlKemKey_Init(key, WC_ML_KEM_768, NULL, INVALID_DEVID);
         if (ret != 0) {
             goto out;
@@ -455,8 +464,7 @@ static int encapsulate_for_server(uint8_t *ciphertext, uint8_t *secret)
             goto out;
         }
 #ifdef CONFIG_WEARABLE_CACHE_SERVER_KEM
-        memcpy(cached_pk, server_pk, sizeof(cached_pk));
-        ready = true;
+        cached_server_key_ready = true;
 #endif
     }
     ret = wc_MlKemKey_Encapsulate(key, ciphertext, secret, &rng);
