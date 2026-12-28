@@ -222,7 +222,8 @@ static void sensor_task(void *arg1, void *arg2, void *arg3)
 
         if (IS_ENABLED(CONFIG_WEARABLE_SENSOR_IRQ)) {
             /* Service even without an IRQ, before 32 frames accumulate. */
-            k_sem_take(interrupt_manager_get_sem(), K_MSEC(24000 / MAX30102_SAMPLE_HZ));
+            k_sem_take(interrupt_manager_get_sem(),
+                       K_MSEC(sensor_manager_searching() ? 20 : 24000 / MAX30102_SAMPLE_HZ));
         } else {
             k_msleep(20);
         }

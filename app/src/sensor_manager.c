@@ -1,3 +1,4 @@
+#include "measurement_gpio.h"
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <stdbool.h>
@@ -27,6 +28,9 @@ static uint16_t head;            /* next write position (= oldest when full)   *
 static uint16_t filled;
 static uint16_t settle_left;
 static uint8_t  low_cnt;
+static uint8_t search_count;
+static bool search_mode;
+static bool profile_retry;
 static uint32_t since_analysis;
 
 static float x_ir[WIN];
@@ -323,6 +327,12 @@ int sensor_manager_init(void)
     fs_skip = false;
     fs_t0   = k_uptime_get();
 
+    if (IS_ENABLED(CONFIG_WEARABLE_CONTACT_SEARCH)) {
+        ret = max30102_set_search(true);
+        if (ret < 0) return ret;
+        search_mode = true;
+    }
+
     LOG_INF("Sensor Manager Initialized");
 
     return 0;
@@ -341,6 +351,11 @@ int sensor_manager_set_active(bool active)
     return ret;
 }
 
+bool sensor_manager_searching(void)
+{
+    return IS_ENABLED(CONFIG_WEARABLE_CONTACT_SEARCH) && (search_mode || profile_retry);
+}
+
 bool sensor_manager_data_valid(uint32_t ir)
 {
     return (ir > FINGER_ON_IR);
@@ -353,15 +368,27 @@ sensor_data_t sensor_manager_read(void)
     uint32_t red = 0, ir = 0;
     uint32_t n = 0;
 
+    if (IS_ENABLED(CONFIG_WEARABLE_CONTACT_SEARCH) && profile_retry) {
+        profile_retry = max30102_set_search(search_mode) < 0;
+        return data;
+    }
+
     if (IS_ENABLED(CONFIG_WEARABLE_SENSOR_BURST)) {
         struct max30102_sample samples[MAX30102_FIFO_DEPTH - 1];
 
         if (IS_ENABLED(CONFIG_WEARABLE_SENSOR_IRQ)) {
             max30102_clear_interrupt();
         }
+#ifdef CONFIG_WEARABLE_MEASUREMENT_SENSOR_DETAIL
+        measurement_gpio_set(MEASUREMENT_SENSOR_BUS, true);
+#endif
         int count = max30102_read_batch(samples);
+#ifdef CONFIG_WEARABLE_MEASUREMENT_SENSOR_DETAIL
+        measurement_gpio_set(MEASUREMENT_SENSOR_BUS, false);
+#endif
         if (count < 0) {
             reset_window();
+            search_count = 0;
             fs_skip = true;
             return data;
         }
@@ -369,8 +396,33 @@ sensor_data_t sensor_manager_read(void)
             return data;
         }
         for (int i = 0; i < count; ++i) {
-            process_sample(samples[i].red, samples[i].ir);
+            if (IS_ENABLED(CONFIG_WEARABLE_CONTACT_SEARCH) && search_mode) {
+                if (samples[i].ir >= CONFIG_WEARABLE_SEARCH_IR_THRESHOLD) {
+                    search_count++;
+                } else {
+                    search_count = 0;
+                }
+                if (search_count < 3) continue;
+                search_mode = false;
+            } else {
+                process_sample(samples[i].red, samples[i].ir);
+                if (!IS_ENABLED(CONFIG_WEARABLE_CONTACT_SEARCH) || finger) continue;
+                search_mode = true;
+            }
+            /* Remaining frames belong to the old optical profile. */
+            profile_retry = max30102_set_search(search_mode) < 0;
+            finger = !search_mode && !profile_retry;
+            if (profile_retry) search_mode = true;
+            search_count = 0;
+            low_cnt = 0;
+            reset_window();
+            fs_cnt = 0;
+            fs_skip = false;
+            fs_est = MAX30102_SAMPLE_HZ;
+            fs_t0 = k_uptime_get();
+            return data;
         }
+        if (IS_ENABLED(CONFIG_WEARABLE_CONTACT_SEARCH) && search_mode) return data;
         n = count;
     } else {
         while (n < 64 && max30102_read_fifo(&red, &ir) == 0) {
@@ -409,7 +461,13 @@ sensor_data_t sensor_manager_read(void)
     if (filled == WIN && since_analysis >= (uint32_t)(fs_est * CONFIG_WEARABLE_ANALYSIS_MS / 1000.0f))
     {
         since_analysis = 0;
+#ifdef CONFIG_WEARABLE_MEASUREMENT_SENSOR_DETAIL
+        measurement_gpio_set(MEASUREMENT_SENSOR_ESTIMATE, true);
+#endif
         analyze();
+#ifdef CONFIG_WEARABLE_MEASUREMENT_SENSOR_DETAIL
+        measurement_gpio_set(MEASUREMENT_SENSOR_ESTIMATE, false);
+#endif
     }
 
     data.raw_red = last_red;

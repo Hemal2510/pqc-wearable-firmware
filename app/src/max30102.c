@@ -213,6 +213,22 @@ int max30102_set_active(bool active)
     return write_reg(MAX30102_REG_MODE_CONFIG, MAX30102_MODE_SPO2 | (active ? 0 : 0x80));
 }
 
+int max30102_set_search(bool search)
+{
+    /* Stop conversions while changing the frame configuration. Both modes
+     * retain the same six-byte red/IR frame format and 18-bit pulse width. */
+    int ret = max30102_set_active(false);
+    uint8_t config = search ? 0x43 :
+        (0x40 | (CONFIG_WEARABLE_SENSOR_RATE_CODE << 2) | CONFIG_WEARABLE_SENSOR_PULSE_CODE);
+    uint8_t amplitude = search ? CONFIG_WEARABLE_SEARCH_LED : CONFIG_WEARABLE_SENSOR_LED;
+    if (!ret) ret = write_reg(MAX30102_REG_SPO2_CONFIG, config);
+    if (!ret) ret = write_reg(MAX30102_REG_LED1_PA, amplitude);
+    if (!ret) ret = write_reg(MAX30102_REG_LED2_PA, amplitude);
+    if (!ret) ret = write_reg(MAX30102_REG_INT_ENABLE1, search ? MAX30102_INT_PPG_RDY :
+                             IS_ENABLED(CONFIG_WEARABLE_SENSOR_IRQ) ? 0x80 : MAX30102_INT_PPG_RDY);
+    return ret ? ret : max30102_set_active(true);
+}
+
 static uint32_t decode_channel(const uint8_t *raw)
 {
     return ((uint32_t)(raw[0] & 3) << 16) | ((uint32_t)raw[1] << 8) | raw[2];

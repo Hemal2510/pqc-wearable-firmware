@@ -152,3 +152,21 @@ config WEARABLE_MLKEM_MATRIX_CACHE
 
 config WEARABLE_MLDSA_MATRIX_CACHE
     bool "Retain wolfCrypt ML-DSA public matrix"
+
+config WEARABLE_CONTACT_SEARCH
+    bool "Use continuous low-current optical search before active acquisition"
+    depends on WEARABLE_SENSOR_BURST && WEARABLE_SENSOR_ON_SECONDS = 0
+
+config WEARABLE_SEARCH_LED
+    hex "Search-mode LED amplitude register"
+    range 0x01 0xff
+    default 0x08
+
+config WEARABLE_SEARCH_IR_THRESHOLD
+    int "Search-mode IR threshold in ADC counts"
+    range 1 262143
+    default 8000
+
+config WEARABLE_MEASUREMENT_SENSOR_DETAIL
+    bool "Use P1.06 and P1.07 for burst sensor bus and estimator gates"
+    depends on WEARABLE_MEASUREMENT && WEARABLE_SENSOR_BURST

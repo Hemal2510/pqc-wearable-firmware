@@ -43,6 +43,7 @@ struct max30102_sample {
 
 int max30102_read_batch(struct max30102_sample *samples);
 int max30102_set_active(bool active);
+int max30102_set_search(bool search);
 int  max30102_read_fifo(uint32_t *red, uint32_t *ir);
 void max30102_clear_interrupt(void);
 bool max30102_data_ready(void);
