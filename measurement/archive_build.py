@@ -79,8 +79,12 @@ def capture(args):
         data = subprocess.check_output([str(args.nm.resolve()), "-S", "--size-sort",
                                         str(app_dir / "zephyr/zephyr.elf")])
         (output / "app-symbols.txt").write_bytes(data)
+    profile_file = build / "profile.json"
+    profile = json.loads(profile_file.read_text(encoding="utf-8")) if profile_file.is_file() else None
+    if profile:
+        revisions["firmware"] = profile["firmware_commit"]
     record = dict(revisions=revisions, wolfssl_source_sha256=tree_digest,
-                  build=str(build), artifacts=artifacts)
+                  build=str(build), artifacts=artifacts, profile=profile)
     (output / "build.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
 
 

@@ -90,10 +90,18 @@ def main():
     windows = analyze(capture, rate, voltage, gates, idle)
     fields = ("mean_ma", "peak_ma", "mean_mw", "gross_uj", "incremental_uj", "latency_ms")
     summary = {}
+    operation_failures = manifest.get("operation_failures", {})
+    if operation_failures.keys() - gates.keys():
+        parser.error("operation failure counts must name configured gates")
     for name in gates:
         rows = [row for row in windows if row["gate"] == name]
         valid = [row for row in rows if row["valid"]]
+        failures = operation_failures.get(name)
+        if failures is not None and (type(failures) is not int or not 0 <= failures <= len(rows)):
+            parser.error(f"operation failure count for {name} exceeds observed windows")
         summary[name] = dict(count=len(rows), valid=len(valid), incomplete=len(rows)-len(valid),
+                             failures=failures, failure_rate=failures / len(rows)
+                             if failures is not None and rows else None,
                              overlapping=sum(bool(row["overlaps"]) for row in rows),
                              **{field: summarize([row[field] for row in valid
                                                   if row[field] is not None])
@@ -110,8 +118,11 @@ def main():
                         gross_uj_per_authenticated_report=workload.charge_uc * voltage / accepted
                         if accepted and workload.valid else None)
     args.output.mkdir(parents=True, exist_ok=True)
-    report = dict(manifest=manifest, gates=summary, workload=workload.metrics(voltage),
-                  delivery=delivery)
+    workload_metrics = workload.metrics(voltage)
+    workload_metrics.update(mean_ma=workload_metrics["mean_ua"] / 1000,
+                            peak_ma=workload.peak_ua / 1000,
+                            mean_mw=workload_metrics["mean_power_uw"] / 1000)
+    report = dict(manifest=manifest, gates=summary, workload=workload_metrics, delivery=delivery)
     (args.output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     with (args.output / "windows.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=("gate", "start_s", "end_s", "samples",
