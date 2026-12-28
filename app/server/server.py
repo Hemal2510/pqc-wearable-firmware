@@ -356,7 +356,7 @@ class PQCServer:
             results["decrypt"] = False
 
         sig_ok = results["signature"]
-        accepted = results["decrypt"] and (sig_ok is True or sig_ok is None)
+        accepted = results["decrypt"] and sig_ok is True
 
         if not accepted:
             self.rejected += 1
@@ -528,8 +528,8 @@ class PQCServer:
         if self.replay:
             print("  REPLAY DEMO: the first accepted packet will be resent once")
         print("=" * 50 + "\n")
-        if not HAVE_DSA:
-            log.warning("dilithium-py missing: signatures will NOT be verified")
+        if not self.transport_test and not HAVE_DSA:
+            raise RuntimeError("Authenticated reporting requires dilithium-py")
         self.generate_server_keys()
         await self.scan_and_connect()
 
@@ -551,7 +551,7 @@ async def main():
     ap.add_argument("--measurement-events", help="append packet outcomes to a JSONL file")
     args = ap.parse_args()
     if args.measurement_events and (
-        not HAVE_DSA or args.dsa_mode != "fips204" or args.transport_test
+        not (HAVE_KEM and HAVE_DSA and HAVE_AEAD) or args.dsa_mode != "fips204" or args.transport_test
         or args.tamper != "none" or args.replay
     ):
         ap.error("measurement events require normal reporting with FIPS 204 verification")
