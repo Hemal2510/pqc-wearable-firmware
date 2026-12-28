@@ -26,27 +26,6 @@ target_include_directories(app PRIVATE
 # Application Sources
 # ==========================================================
 target_sources(app PRIVATE
-    src/main.c
-
-
-     # Core Managers
-     
-    src/gpio_manager.c
-    src/i2c_manager.c
-    src/interrupt_manager.c
-    src/timer_manager.c
-
-    src/max30102.c
-    src/sensor_manager.c
-
-    src/crypto_manager.c
-    # src/dtls_transport.c
-    src/nvs_manager.c
-
-    src/tasks.c
-
-    src/ble_manager.c
-
     # wolfSSL
     ${WOLFSSL_DIR}/wolfcrypt/src/random.c
     ${WOLFSSL_DIR}/wolfcrypt/src/sha256.c
@@ -70,10 +49,27 @@ target_sources(app PRIVATE
     ${WOLFSSL_DIR}/wolfcrypt/src/chacha20_poly1305.c
     ${WOLFSSL_DIR}/wolfcrypt/src/hmac.c
 )
-target_sources_ifdef(CONFIG_WEARABLE_FPGA_BRINGUP app PRIVATE
-    src/spi_manager.c
-    src/fpga_bridge.c
-    src/ntt_accelerator.c
-)
-target_sources_ifdef(CONFIG_SERIAL app PRIVATE src/uart_manager.c)
+if(CONFIG_WEARABLE_CRYPTO_BENCHMARK)
+    target_sources(app PRIVATE src/crypto_benchmark.c)
+else()
+    target_sources(app PRIVATE
+        src/main.c
+        src/gpio_manager.c
+        src/i2c_manager.c
+        src/interrupt_manager.c
+        src/timer_manager.c
+        src/max30102.c
+        src/sensor_manager.c
+        src/crypto_manager.c
+        src/nvs_manager.c
+        src/tasks.c
+        src/ble_manager.c
+    )
+    target_sources_ifdef(CONFIG_WEARABLE_FPGA_BRINGUP app PRIVATE
+        src/spi_manager.c
+        src/fpga_bridge.c
+        src/ntt_accelerator.c
+    )
+    target_sources_ifdef(CONFIG_SERIAL app PRIVATE src/uart_manager.c)
+endif()
 target_sources_ifdef(CONFIG_WEARABLE_MEASUREMENT app PRIVATE src/measurement_gpio.c)

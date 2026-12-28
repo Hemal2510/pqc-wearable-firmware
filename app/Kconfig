@@ -116,3 +116,32 @@ config WEARABLE_BLE_ONLY
     bool "BLE advertising and connection without sensor or PQC"
 
 endchoice
+
+config WEARABLE_CRYPTO_BENCHMARK
+    bool "Run isolated cryptographic primitive benchmark"
+    depends on WEARABLE_IDLE && WEARABLE_MEASUREMENT && !WEARABLE_FPGA_BRINGUP
+
+config WEARABLE_BENCH_OPERATION
+    int "Primitive (see crypto_benchmark.c)"
+    range 0 13
+    default 3
+    depends on WEARABLE_CRYPTO_BENCHMARK
+
+config WEARABLE_BENCH_ITERATIONS
+    int "Measured iterations"
+    range 1 10000
+    default 100
+    depends on WEARABLE_CRYPTO_BENCHMARK
+
+config WEARABLE_BENCH_WARMUP
+    int "Unmarked warm-up iterations"
+    range 0 1000
+    default 0
+    depends on WEARABLE_CRYPTO_BENCHMARK
+
+config WEARABLE_BENCH_IDLE_MS
+    int "Minimum pause before each iteration"
+    range 1 60000
+    default 100
+    depends on WEARABLE_CRYPTO_BENCHMARK
+
