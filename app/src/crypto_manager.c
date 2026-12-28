@@ -7,6 +7,7 @@
 #include "crypto_manager.h"
 #include "nvs_manager.h"
 #include "measurement_gpio.h"
+#include "resident_mlkem.h"
 #include "ntt_accelerator.h"
 
 /* wolfSSL includes */
@@ -459,6 +460,13 @@ static int encapsulate_for_server(uint8_t *ciphertext, uint8_t *secret)
         measurement_crypto_set(MEASUREMENT_CRYPTO_KEM_IMPORT, true);
         ret = wc_MlKemKey_DecodePublicKey(key, server_pk, sizeof(server_pk));
         measurement_crypto_set(MEASUREMENT_CRYPTO_KEM_IMPORT, false);
+#ifdef CONFIG_WEARABLE_MLKEM_RESIDENT_IMPORT
+        if (ret == 0) {
+            measurement_crypto_set(MEASUREMENT_CRYPTO_KEM_MATRIX, true);
+            ret = wearable_mlkem_prepare_public_matrix(key);
+            measurement_crypto_set(MEASUREMENT_CRYPTO_KEM_MATRIX, false);
+        }
+#endif
         if (ret != 0) {
             wc_MlKemKey_Free(key);
             goto out;

@@ -3,6 +3,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 #include <zephyr/random/random.h>
+#include <hal/nrf_clock.h>
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/random.h>
 #include <wolfssl/wolfcrypt/wc_mlkem.h>
@@ -11,10 +12,11 @@
 #include <wolfssl/wolfcrypt/hmac.h>
 
 #include "measurement_gpio.h"
+#include "resident_mlkem.h"
 
 enum operation {
     BENCH_EMPTY, BENCH_KEM_KEYGEN, BENCH_KEM_IMPORT, BENCH_ENCAP, BENCH_DECAP, BENCH_DSA_INIT, BENCH_DSA_KEYGEN,
-    BENCH_SIGN, BENCH_VERIFY, BENCH_HKDF, BENCH_ENCRYPT, BENCH_DECRYPT, BENCH_RNG_INIT, BENCH_RNG_GENERATE, BENCH_ENTROPY, BENCH_RESEED
+    BENCH_SIGN, BENCH_VERIFY, BENCH_HKDF, BENCH_ENCRYPT, BENCH_DECRYPT, BENCH_RNG_INIT, BENCH_RNG_GENERATE, BENCH_ENTROPY, BENCH_RESEED, BENCH_KEM_MATRIX
 };
 
 static WC_RNG rng;
@@ -45,15 +47,38 @@ static int verify_message(void)
                                 message, sizeof(message), &verified);
 }
 
+/* RFC 5869 Appendix A.1. Run before measured iterations. */
+static int hkdf_known_answer(void)
+{
+    static const byte salt[] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
+                                0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c};
+    static const byte info[] = {0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9};
+    static const byte expected[] = {
+        0x3c, 0xb2, 0x5f, 0x25, 0xfa, 0xac, 0xd5, 0x7a, 0x90, 0x43, 0x4f, 0x64, 0xd0, 0x36,
+        0x2f, 0x2a, 0x2d, 0x2d, 0x0a, 0x90, 0xcf, 0x1a, 0x5a, 0x4c, 0x5d, 0xb0, 0x2d, 0x56,
+        0xec, 0xc4, 0xc5, 0xbf, 0x34, 0x00, 0x72, 0x08, 0xd5, 0xb8, 0x87, 0x18, 0x58, 0x65,
+    };
+    byte ikm[22], output[sizeof(expected)];
+    memset(ikm, 0x0b, sizeof(ikm));
+    int ret = wc_HKDF(WC_SHA256, ikm, sizeof(ikm), salt, sizeof(salt),
+                      info, sizeof(info), output, sizeof(output));
+    return ret ? ret : memcmp(output, expected, sizeof(output)) ? -EIO : 0;
+}
+
 static int setup(void)
 {
-    int ret = wc_InitRng(&rng);
+    int ret = hkdf_known_answer();
+    if (ret) return ret;
+    ret = wc_InitRng(&rng);
     word32 public_len = sizeof(dsa_pk);
     if (!ret) ret = wc_MlKemKey_Init(&receiver, WC_ML_KEM_768, NULL, INVALID_DEVID);
     if (!ret) ret = wc_MlKemKey_MakeKey(&receiver, &rng);
     if (!ret) ret = wc_MlKemKey_EncodePublicKey(&receiver, kem_pk, sizeof(kem_pk));
     if (!ret) ret = wc_MlKemKey_Init(&sender, WC_ML_KEM_768, NULL, INVALID_DEVID);
     if (!ret) ret = wc_MlKemKey_DecodePublicKey(&sender, kem_pk, sizeof(kem_pk));
+#ifdef CONFIG_WEARABLE_MLKEM_RESIDENT_IMPORT
+    if (!ret) ret = wearable_mlkem_prepare_public_matrix(&sender);
+#endif
     if (!ret) ret = wc_MlDsaKey_Init(&signer, NULL, INVALID_DEVID);
     if (!ret) ret = wc_MlDsaKey_SetParams(&signer, WC_ML_DSA_65);
     if (!ret) ret = wc_MlDsaKey_MakeKey(&signer, &rng);
@@ -83,6 +108,12 @@ static int prepare(enum operation operation)
     case BENCH_KEM_KEYGEN:
     case BENCH_KEM_IMPORT:
         return wc_MlKemKey_Init(&temporary_kem, WC_ML_KEM_768, NULL, INVALID_DEVID);
+    case BENCH_KEM_MATRIX:
+#ifdef CONFIG_WEARABLE_MLKEM_RESIDENT_IMPORT
+        return 0;
+#else
+        return -ENOTSUP;
+#endif
     case BENCH_DSA_KEYGEN: {
         int ret = wc_MlDsaKey_Init(&temporary_dsa, NULL, INVALID_DEVID);
         if (!ret) {
@@ -134,6 +165,9 @@ static int run(enum operation operation)
     case BENCH_RNG_GENERATE: return wc_RNG_GenerateBlock(&rng, recovered, sizeof(recovered));
     case BENCH_ENTROPY: return wearable_crypto_seed(recovered, sizeof(recovered));
     case BENCH_RESEED: return wc_RNG_DRBG_Reseed(&rng, reseed_material, sizeof(reseed_material));
+#ifdef CONFIG_WEARABLE_MLKEM_RESIDENT_IMPORT
+    case BENCH_KEM_MATRIX: return wearable_mlkem_prepare_public_matrix(&sender);
+#endif
     }
     return -EINVAL;
 }
@@ -176,6 +210,10 @@ int main(void)
     int ret = measurement_gpio_init();
     if (ret < 0) return ret;
     measurement_gpio_set(MEASUREMENT_INIT, true);
+    if (IS_ENABLED(CONFIG_WEARABLE_BENCH_128MHZ)) {
+        nrf_clock_hfclk_div_set(NRF_CLOCK, NRF_CLOCK_HFCLK_DIV_1);
+        SystemCoreClockUpdate();
+    }
     ret = setup();
     measurement_gpio_set(MEASUREMENT_INIT, false);
     if (ret) {
@@ -227,7 +265,13 @@ int main(void)
         k_msleep(20);
         measurement_gpio_set(MEASUREMENT_BLE_SUBMIT, false);
     }
-    printk("primitive=%d attempts=%u failures=%u status=%d\n",
-           operation, attempts, failures, ret);
+    printk("primitive=%d clock_hz=%u attempts=%u failures=%u status=%d\n",
+           operation, (unsigned)SystemCoreClock, attempts, failures, ret);
+#if defined(CONFIG_INIT_STACKS) && defined(CONFIG_THREAD_STACK_INFO)
+    size_t unused;
+    if (k_thread_stack_space_get(k_current_get(), &unused) == 0) {
+        printk("main_stack_unused_bytes=%u\n", (unsigned)unused);
+    }
+#endif
     return ret;
 }

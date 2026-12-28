@@ -95,7 +95,7 @@ config WEARABLE_CACHE_SERVER_KEM
 
 config WEARABLE_CRYPTO_GATE
     int "D2 gate (see measurement_gpio.h for operation numbers)"
-    range 0 12
+    range 0 13
     default 0
     depends on WEARABLE_MEASUREMENT
 
@@ -123,7 +123,7 @@ config WEARABLE_CRYPTO_BENCHMARK
 
 config WEARABLE_BENCH_OPERATION
     int "Primitive (see crypto_benchmark.c)"
-    range 0 15
+    range 0 16
     default 3
     depends on WEARABLE_CRYPTO_BENCHMARK
 
@@ -181,6 +181,14 @@ config WEARABLE_BLE_COMPLETION_RETRY
 config WEARABLE_BLE_PREFER_2M
     bool "Request 2M PHY on connection"
     depends on BT_USER_PHY_UPDATE
+
+config WEARABLE_BENCH_128MHZ
+    bool "Run isolated benchmark application core at 128 MHz"
+    depends on WEARABLE_CRYPTO_BENCHMARK && SOC_NRF5340_CPUAPP
+
+config WEARABLE_MLKEM_RESIDENT_IMPORT
+    bool "Populate the resident matrix when importing an ML-KEM public key"
+    depends on WEARABLE_MLKEM_MATRIX_CACHE
 
 config WEARABLE_SEARCH_IR_ONLY
     bool "Turn off red illumination during MAX30102 search"
