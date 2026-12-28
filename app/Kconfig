@@ -95,7 +95,7 @@ config WEARABLE_CACHE_SERVER_KEM
 
 config WEARABLE_CRYPTO_GATE
     int "D2 gate (see measurement_gpio.h for operation numbers)"
-    range 0 11
+    range 0 12
     default 0
     depends on WEARABLE_MEASUREMENT
 
@@ -123,7 +123,7 @@ config WEARABLE_CRYPTO_BENCHMARK
 
 config WEARABLE_BENCH_OPERATION
     int "Primitive (see crypto_benchmark.c)"
-    range 0 13
+    range 0 15
     default 3
     depends on WEARABLE_CRYPTO_BENCHMARK
 
@@ -145,14 +145,6 @@ config WEARABLE_BENCH_IDLE_MS
     default 100
     depends on WEARABLE_CRYPTO_BENCHMARK
 
-
-config WEARABLE_MLKEM_MATRIX_CACHE
-    bool "Retain wolfCrypt ML-KEM public matrix"
-    depends on WEARABLE_CACHE_SERVER_KEM || WEARABLE_CRYPTO_BENCHMARK
-
-config WEARABLE_MLDSA_MATRIX_CACHE
-    bool "Retain wolfCrypt ML-DSA public matrix"
-
 config WEARABLE_CONTACT_SEARCH
     bool "Use continuous low-current optical search before active acquisition"
     depends on WEARABLE_SENSOR_BURST && WEARABLE_SENSOR_ON_SECONDS = 0
@@ -167,9 +159,20 @@ config WEARABLE_SEARCH_IR_THRESHOLD
     range 1 262143
     default 8000
 
+config WEARABLE_MLKEM_MATRIX_CACHE
+    bool "Retain wolfCrypt ML-KEM public matrix"
+    depends on WEARABLE_CACHE_SERVER_KEM || WEARABLE_CRYPTO_BENCHMARK
+
+config WEARABLE_MLDSA_MATRIX_CACHE
+    bool "Retain wolfCrypt ML-DSA public matrix"
+
 config WEARABLE_MEASUREMENT_SENSOR_DETAIL
     bool "Use P1.06 and P1.07 for burst sensor bus and estimator gates"
     depends on WEARABLE_MEASUREMENT && WEARABLE_SENSOR_BURST
+
+config WEARABLE_MLKEM_THUMB2
+    bool "Build the wolfCrypt Thumb-2 ML-KEM backend"
+    depends on WEARABLE_CRYPTO_BENCHMARK && CPU_CORTEX_M33
 
 config WEARABLE_BLE_COMPLETION_RETRY
     bool "Wake notification retries on Zephyr TX completion"

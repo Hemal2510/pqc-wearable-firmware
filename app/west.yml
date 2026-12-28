@@ -2,6 +2,6 @@ manifest:
   projects:
     - name: wolfssl
       path: ../wolfssl
-      revision: HEAD
+      revision: dd6da70d395a0cb26446326f329678fe3bfb212c
   self:
     path: app

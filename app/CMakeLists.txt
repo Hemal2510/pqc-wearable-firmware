@@ -26,6 +26,8 @@ target_include_directories(app PRIVATE
 # Application Sources
 # ==========================================================
 target_sources(app PRIVATE
+    src/crypto_entropy.c
+
     # wolfSSL
     ${WOLFSSL_DIR}/wolfcrypt/src/random.c
     ${WOLFSSL_DIR}/wolfcrypt/src/sha256.c
@@ -77,3 +79,13 @@ target_compile_definitions(app PRIVATE
     $<$<BOOL:${CONFIG_WEARABLE_MLKEM_MATRIX_CACHE}>:WOLFSSL_MLKEM_CACHE_A>
     $<$<BOOL:${CONFIG_WEARABLE_MLDSA_MATRIX_CACHE}>:WC_MLDSA_CACHE_MATRIX_A>
 )
+if(CONFIG_WEARABLE_MLKEM_THUMB2)
+    set(mlkem_thumb2 ${WOLFSSL_DIR}/wolfcrypt/src/port/arm/thumb2-mlkem-asm_c.c)
+    target_sources(app PRIVATE ${mlkem_thumb2})
+    set_source_files_properties(
+        ${WOLFSSL_DIR}/wolfcrypt/src/wc_mlkem.c
+        ${WOLFSSL_DIR}/wolfcrypt/src/wc_mlkem_poly.c
+        ${mlkem_thumb2}
+        PROPERTIES COMPILE_DEFINITIONS "WOLFSSL_ARMASM;WOLFSSL_ARMASM_THUMB2;WOLFSSL_ARMASM_INLINE"
+    )
+endif()

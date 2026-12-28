@@ -86,6 +86,10 @@
 
 /* ─── RNG ────────────────────────────────── */
 #define HAVE_HASHDRBG
+#ifndef __ASSEMBLER__
+int wearable_crypto_seed(unsigned char *output, unsigned int size);
+#define CUSTOM_RAND_GENERATE_SEED wearable_crypto_seed
+#endif
 
 
 

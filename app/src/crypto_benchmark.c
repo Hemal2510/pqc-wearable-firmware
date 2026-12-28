@@ -2,6 +2,7 @@
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
+#include <zephyr/random/random.h>
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/random.h>
 #include <wolfssl/wolfcrypt/wc_mlkem.h>
@@ -12,8 +13,8 @@
 #include "measurement_gpio.h"
 
 enum operation {
-    EMPTY, KEM_KEYGEN, KEM_IMPORT, ENCAP, DECAP, DSA_INIT, DSA_KEYGEN,
-    SIGN, VERIFY, HKDF, ENCRYPT, DECRYPT, RNG_INIT, RNG_GENERATE
+    BENCH_EMPTY, BENCH_KEM_KEYGEN, BENCH_KEM_IMPORT, BENCH_ENCAP, BENCH_DECAP, BENCH_DSA_INIT, BENCH_DSA_KEYGEN,
+    BENCH_SIGN, BENCH_VERIFY, BENCH_HKDF, BENCH_ENCRYPT, BENCH_DECRYPT, BENCH_RNG_INIT, BENCH_RNG_GENERATE, BENCH_ENTROPY, BENCH_RESEED
 };
 
 static WC_RNG rng;
@@ -26,6 +27,7 @@ static byte ciphertext[WC_ML_KEM_768_CIPHER_TEXT_SIZE];
 static byte secret[32], recovered[32], key[32], nonce[12], tag[16];
 static byte signature[WC_MLDSA_65_SIG_SIZE];
 static const byte message[16] = "wearable bench";
+static byte reseed_material[48];
 static byte encrypted[sizeof(message)], decrypted[sizeof(message)];
 static word32 signature_len;
 static int verified;
@@ -78,10 +80,10 @@ static int decrypt_message(void)
 static int prepare(enum operation operation)
 {
     switch (operation) {
-    case KEM_KEYGEN:
-    case KEM_IMPORT:
+    case BENCH_KEM_KEYGEN:
+    case BENCH_KEM_IMPORT:
         return wc_MlKemKey_Init(&temporary_kem, WC_ML_KEM_768, NULL, INVALID_DEVID);
-    case DSA_KEYGEN: {
+    case BENCH_DSA_KEYGEN: {
         int ret = wc_MlDsaKey_Init(&temporary_dsa, NULL, INVALID_DEVID);
         if (!ret) {
             ret = wc_MlDsaKey_SetParams(&temporary_dsa, WC_ML_DSA_65);
@@ -89,19 +91,21 @@ static int prepare(enum operation operation)
         }
         return ret;
     }
-    case DECAP:
-    case HKDF:
+    case BENCH_DECAP:
+    case BENCH_HKDF:
         return wc_MlKemKey_Encapsulate(&sender, ciphertext, secret, &rng);
-    case VERIFY:
+    case BENCH_RESEED:
+        return sys_csrand_get(reseed_material, sizeof(reseed_material));
+    case BENCH_VERIFY:
         verified = 0;
         return sign_message();
-    case ENCRYPT:
-    case DECRYPT: {
+    case BENCH_ENCRYPT:
+    case BENCH_DECRYPT: {
         /* Unique nonce for each operation under this benchmark-only key. */
         for (size_t i = 0; i < sizeof(nonce); i++) {
             if (++nonce[i] != 0) break;
         }
-        return operation == DECRYPT ? encrypt_message() : 0;
+        return operation == BENCH_DECRYPT ? encrypt_message() : 0;
     }
     default:
         return 0;
@@ -113,21 +117,23 @@ static int run(enum operation operation)
     static const byte info[] = "wearable benchmark";
 
     switch (operation) {
-    case EMPTY: return 0;
-    case KEM_KEYGEN: return wc_MlKemKey_MakeKey(&temporary_kem, &rng);
-    case KEM_IMPORT: return wc_MlKemKey_DecodePublicKey(&temporary_kem, kem_pk, sizeof(kem_pk));
-    case ENCAP: return wc_MlKemKey_Encapsulate(&sender, ciphertext, secret, &rng);
-    case DECAP: return wc_MlKemKey_Decapsulate(&receiver, recovered, ciphertext, sizeof(ciphertext));
-    case DSA_INIT: return wc_MlDsaKey_Init(&temporary_dsa, NULL, INVALID_DEVID);
-    case DSA_KEYGEN: return wc_MlDsaKey_MakeKey(&temporary_dsa, &rng);
-    case SIGN: return sign_message();
-    case VERIFY: return verify_message();
-    case HKDF: return wc_HKDF(WC_SHA256, secret, sizeof(secret), NULL, 0,
+    case BENCH_EMPTY: return 0;
+    case BENCH_KEM_KEYGEN: return wc_MlKemKey_MakeKey(&temporary_kem, &rng);
+    case BENCH_KEM_IMPORT: return wc_MlKemKey_DecodePublicKey(&temporary_kem, kem_pk, sizeof(kem_pk));
+    case BENCH_ENCAP: return wc_MlKemKey_Encapsulate(&sender, ciphertext, secret, &rng);
+    case BENCH_DECAP: return wc_MlKemKey_Decapsulate(&receiver, recovered, ciphertext, sizeof(ciphertext));
+    case BENCH_DSA_INIT: return wc_MlDsaKey_Init(&temporary_dsa, NULL, INVALID_DEVID);
+    case BENCH_DSA_KEYGEN: return wc_MlDsaKey_MakeKey(&temporary_dsa, &rng);
+    case BENCH_SIGN: return sign_message();
+    case BENCH_VERIFY: return verify_message();
+    case BENCH_HKDF: return wc_HKDF(WC_SHA256, secret, sizeof(secret), NULL, 0,
                               info, sizeof(info) - 1, recovered, sizeof(recovered));
-    case ENCRYPT: return encrypt_message();
-    case DECRYPT: return decrypt_message();
-    case RNG_INIT: return wc_InitRng(&temporary_rng);
-    case RNG_GENERATE: return wc_RNG_GenerateBlock(&rng, recovered, sizeof(recovered));
+    case BENCH_ENCRYPT: return encrypt_message();
+    case BENCH_DECRYPT: return decrypt_message();
+    case BENCH_RNG_INIT: return wc_InitRng(&temporary_rng);
+    case BENCH_RNG_GENERATE: return wc_RNG_GenerateBlock(&rng, recovered, sizeof(recovered));
+    case BENCH_ENTROPY: return wearable_crypto_seed(recovered, sizeof(recovered));
+    case BENCH_RESEED: return wc_RNG_DRBG_Reseed(&rng, reseed_material, sizeof(reseed_material));
     }
     return -EINVAL;
 }
@@ -135,23 +141,23 @@ static int run(enum operation operation)
 static int validate(enum operation operation)
 {
     switch (operation) {
-    case ENCAP:
+    case BENCH_ENCAP:
         if (wc_MlKemKey_Decapsulate(&receiver, recovered, ciphertext, sizeof(ciphertext))) {
             return -EIO;
         }
         __fallthrough;
-    case DECAP:
+    case BENCH_DECAP:
         return memcmp(secret, recovered, sizeof(secret)) ? -EIO : 0;
-    case SIGN:
+    case BENCH_SIGN:
         verified = 0;
         if (verify_message()) return -EIO;
         __fallthrough;
-    case VERIFY:
+    case BENCH_VERIFY:
         return verified == 1 ? 0 : -EIO;
-    case ENCRYPT:
+    case BENCH_ENCRYPT:
         if (decrypt_message()) return -EIO;
         __fallthrough;
-    case DECRYPT:
+    case BENCH_DECRYPT:
         return memcmp(message, decrypted, sizeof(message)) ? -EIO : 0;
     default:
         return 0;
@@ -184,6 +190,7 @@ int main(void)
         k_msleep(CONFIG_WEARABLE_BENCH_IDLE_MS);
         ret = prepare(operation);
         if (ret) {
+            wipe(reseed_material, sizeof(reseed_material));
             printk("benchmark preparation error=%d iteration=%u\n", ret, i);
             break;
         }
@@ -194,14 +201,15 @@ int main(void)
         int operation_status = run(operation);
         if (measured) measurement_gpio_set(MEASUREMENT_CRYPTO, false);
         ret = operation_status ? operation_status : validate(operation);
-        if (operation == KEM_IMPORT || operation == KEM_KEYGEN) wc_MlKemKey_Free(&temporary_kem);
-        if (operation == DSA_KEYGEN || (operation == DSA_INIT && !operation_status)) {
+        if (operation == BENCH_KEM_IMPORT || operation == BENCH_KEM_KEYGEN) wc_MlKemKey_Free(&temporary_kem);
+        if (operation == BENCH_DSA_KEYGEN || (operation == BENCH_DSA_INIT && !operation_status)) {
             wc_MlDsaKey_Free(&temporary_dsa);
         }
-        if (operation == RNG_INIT && !operation_status) wc_FreeRng(&temporary_rng);
+        if (operation == BENCH_RNG_INIT && !operation_status) wc_FreeRng(&temporary_rng);
         wipe(secret, sizeof(secret));
         wipe(recovered, sizeof(recovered));
         wipe(decrypted, sizeof(decrypted));
+        wipe(reseed_material, sizeof(reseed_material));
         if (ret) {
             failures += measured;
             printk("benchmark operation error=%d iteration=%u\n", ret, i);
