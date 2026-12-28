@@ -94,8 +94,8 @@ config WEARABLE_CACHE_SERVER_KEM
     default y if WEARABLE_LOW_POWER
 
 config WEARABLE_CRYPTO_GATE
-    int "D2 gate (0 full pipeline, 1 KEM, 2 HKDF, 3 AEAD, 4 sign, 5 NVS)"
-    range 0 5
+    int "D2 gate (see measurement_gpio.h for operation numbers)"
+    range 0 11
     default 0
     depends on WEARABLE_MEASUREMENT
 

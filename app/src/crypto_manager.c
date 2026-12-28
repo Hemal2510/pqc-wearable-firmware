@@ -116,7 +116,9 @@ static int generate_kyber_keys(void)
         return ret;
     }
 
+    measurement_crypto_set(MEASUREMENT_CRYPTO_KEM_KEYGEN, true);
     ret = wc_MlKemKey_MakeKey(&kyber_key, &rng);
+    measurement_crypto_set(MEASUREMENT_CRYPTO_KEM_KEYGEN, false);
     if (ret != 0)
     {
         LOG_ERR("ML-KEM key generation failed: %d", ret);
@@ -157,7 +159,9 @@ static int generate_dsa_keys(void)
 
     LOG_INF("Generating ML-DSA-65 keypair...");
 
+    measurement_crypto_set(MEASUREMENT_CRYPTO_DSA_INIT, true);
     ret = wc_MlDsaKey_Init(&dsa_key, NULL, INVALID_DEVID);
+    measurement_crypto_set(MEASUREMENT_CRYPTO_DSA_INIT, false);
     if (ret != 0)
     {
         LOG_ERR("ML-DSA init failed: %d", ret);
@@ -171,7 +175,9 @@ static int generate_dsa_keys(void)
         return ret;
     }
 
+    measurement_crypto_set(MEASUREMENT_CRYPTO_DSA_KEYGEN, true);
     ret = wc_MlDsaKey_MakeKey(&dsa_key, &rng);
+    measurement_crypto_set(MEASUREMENT_CRYPTO_DSA_KEYGEN, false);
     if (ret != 0)
     {
         LOG_ERR("ML-DSA key generation failed: %d", ret);
@@ -267,7 +273,9 @@ int crypto_manager_init(void)
 
     crypto_status = CRYPTO_IDLE;
 
+    measurement_crypto_set(MEASUREMENT_CRYPTO_RNG_INIT, true);
     ret = wc_InitRng(&rng);
+    measurement_crypto_set(MEASUREMENT_CRYPTO_RNG_INIT, false);
     if (ret != 0)
     {
         LOG_ERR("RNG init failed: %d", ret);
@@ -439,7 +447,9 @@ static int encapsulate_for_server(uint8_t *ciphertext, uint8_t *secret)
         if (ret != 0) {
             goto out;
         }
+        measurement_crypto_set(MEASUREMENT_CRYPTO_KEM_IMPORT, true);
         ret = wc_MlKemKey_DecodePublicKey(key, server_pk, sizeof(server_pk));
+        measurement_crypto_set(MEASUREMENT_CRYPTO_KEM_IMPORT, false);
         if (ret != 0) {
             wc_MlKemKey_Free(key);
             goto out;
@@ -562,6 +572,7 @@ int crypto_manager_sign_packet(crypto_packet_t *packet)
     size_t n = 0;
     int ret;
 
+    measurement_crypto_set(MEASUREMENT_CRYPTO_PREPARE, true);
     memcpy(msg, packet, 12);
     n += 12;
 
@@ -572,6 +583,7 @@ int crypto_manager_sign_packet(crypto_packet_t *packet)
     memcpy(msg + n, packet->encrypted_data, packet->data_len);
     n += packet->data_len;
 
+    measurement_crypto_set(MEASUREMENT_CRYPTO_PREPARE, false);
     measurement_crypto_set(MEASUREMENT_CRYPTO_SIGN, true);
     ret = wc_MlDsaKey_SignCtx(&dsa_key,
                               NULL, 0,
