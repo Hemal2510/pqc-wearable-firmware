@@ -412,6 +412,9 @@ sensor_data_t sensor_manager_read(void)
             /* Remaining frames belong to the old optical profile. */
             profile_retry = max30102_set_search(search_mode) < 0;
             finger = !search_mode && !profile_retry;
+#ifdef CONFIG_WEARABLE_MEASUREMENT_CONTACT_DETAIL
+            measurement_gpio_set(MEASUREMENT_SENSOR_ESTIMATE, finger);
+#endif
             if (profile_retry) search_mode = true;
             search_count = 0;
             low_cnt = 0;
@@ -461,11 +464,11 @@ sensor_data_t sensor_manager_read(void)
     if (filled == WIN && since_analysis >= (uint32_t)(fs_est * CONFIG_WEARABLE_ANALYSIS_MS / 1000.0f))
     {
         since_analysis = 0;
-#ifdef CONFIG_WEARABLE_MEASUREMENT_SENSOR_DETAIL
+#if defined(CONFIG_WEARABLE_MEASUREMENT_SENSOR_DETAIL) && !defined(CONFIG_WEARABLE_MEASUREMENT_CONTACT_DETAIL)
         measurement_gpio_set(MEASUREMENT_SENSOR_ESTIMATE, true);
 #endif
         analyze();
-#ifdef CONFIG_WEARABLE_MEASUREMENT_SENSOR_DETAIL
+#if defined(CONFIG_WEARABLE_MEASUREMENT_SENSOR_DETAIL) && !defined(CONFIG_WEARABLE_MEASUREMENT_CONTACT_DETAIL)
         measurement_gpio_set(MEASUREMENT_SENSOR_ESTIMATE, false);
 #endif
     }

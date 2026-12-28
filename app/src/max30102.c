@@ -222,7 +222,8 @@ int max30102_set_search(bool search)
         (0x40 | (CONFIG_WEARABLE_SENSOR_RATE_CODE << 2) | CONFIG_WEARABLE_SENSOR_PULSE_CODE);
     uint8_t amplitude = search ? CONFIG_WEARABLE_SEARCH_LED : CONFIG_WEARABLE_SENSOR_LED;
     if (!ret) ret = write_reg(MAX30102_REG_SPO2_CONFIG, config);
-    if (!ret) ret = write_reg(MAX30102_REG_LED1_PA, amplitude);
+    uint8_t red_amplitude = search && IS_ENABLED(CONFIG_WEARABLE_SEARCH_IR_ONLY) ? 0 : amplitude;
+    if (!ret) ret = write_reg(MAX30102_REG_LED1_PA, red_amplitude);
     if (!ret) ret = write_reg(MAX30102_REG_LED2_PA, amplitude);
     if (!ret) ret = write_reg(MAX30102_REG_INT_ENABLE1, search ? MAX30102_INT_PPG_RDY :
                              IS_ENABLED(CONFIG_WEARABLE_SENSOR_IRQ) ? 0x80 : MAX30102_INT_PPG_RDY);

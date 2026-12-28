@@ -181,3 +181,11 @@ config WEARABLE_BLE_COMPLETION_RETRY
 config WEARABLE_BLE_PREFER_2M
     bool "Request 2M PHY on connection"
     depends on BT_USER_PHY_UPDATE
+
+config WEARABLE_SEARCH_IR_ONLY
+    bool "Turn off red illumination during MAX30102 search"
+    depends on WEARABLE_CONTACT_SEARCH
+
+config WEARABLE_MEASUREMENT_CONTACT_DETAIL
+    bool "Use D7 for contact-confirmed level instead of estimator gate"
+    depends on WEARABLE_MEASUREMENT_SENSOR_DETAIL && WEARABLE_CONTACT_SEARCH
