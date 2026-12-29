@@ -85,3 +85,16 @@ app/server/server_state.json
 /power-benchmark/
 /power-control/
 /power-routine/
+
+# Local Python and device bench state
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.env
+.env.local
+*.ppk2
+raw.csv
+*.jsonl
+/app/server/server_state.json.sqlite3*
+/gateway-state/

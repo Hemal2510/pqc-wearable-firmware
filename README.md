@@ -1,5 +1,7 @@
 # Wearable PQC Firmware
 
+[MCU bench runbook](measurement/MCU_BENCH_RUNBOOK.md) · [Preliminary results and evidence](research/mcu/README.md)
+
 Firmware development repository for an ultra-low-power wearable post-quantum cryptography (PQC) platform based on the Nordic nRF5340 and future FPGA acceleration support.
 
 ---

@@ -1,10 +1,10 @@
-﻿# Evening bench runbook — isolated nRF5340 cryptographic energy
+# Evening bench runbook — isolated nRF5340 cryptographic energy
 
 Use only the standalone application-core images on `power-optimization`. Real
 wolfCrypt operations consume fresh target randomness and use synthetic inputs.
 No MAX30102, FPGA, BLE peer, server, or integrated image is needed.
 
-**Start with E00.** The [exact per-ID command sheet](../build/mcu-bench-session/experiment-commands.md)
+**Start with E00.** The [exact per-ID command sheet](../research/mcu/experiment-commands.md)
 contains all 27 build, program, capture and analysis commands in order. Regenerate
 it from a Nordic SDK 2.9.3 PowerShell terminal at the repo root if needed.
 
@@ -18,10 +18,13 @@ $Port = 'COM7' # Replace with the port identified as this PPK2.
 $Hardware = 'PCA10095 rev <PCB marking>; PPK2 <serial>; P22 VDD_nRF; SW6 nRF ONLY'
 ```
 
-Use the same hardware string and measured boundary for matched runs. Check that
-`git branch --show-current` prints `power-optimization`. The capture driver
-requires a build with no tracked source differences. Existing untracked logs
-do not affect it.
+Use the same hardware string and measured boundary for matched runs. Use a
+clean source checkout for builds. To recreate the measured firmware, use
+`git worktree add --detach build/mcu-measured-source 2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0`
+and follow the same commands from that checkout with its own build and capture
+directories. Supply the matching wolfSSL tree and verify it against the
+[published fingerprint and build manifests](../research/mcu/README.md).
+The capture driver requires a build with no tracked source differences.
 
 ## 1. Wire and qualify the measurement setup
 
@@ -149,7 +152,15 @@ do not affect it.
 | R01–R04 | Library-cache-only encapsulation, resident encapsulation, resident signing, combined resident report pipeline | 60, 60, 150, 75 |
 | O01–O05 | Thumb-2, 128 MHz, compiler speed, local ISR-table control, LTO with local ISR tables | 60 each |
 
-Use the [command sheet](../build/mcu-bench-session/experiment-commands.md) for
+To prebuild offline, execute just the `build_profile.ps1` line for each
+configuration in the command sheet, in order. Each row writes to its own
+profile/operation directory. Keep each image with its `profile.json` and
+verify the generated Kconfig before connecting hardware. After moving to
+programming wiring, use `west flash -d <row-build-dir> --skip-rebuild` only
+for a verified prebuilt image. The archived [prebuild records](../research/mcu/prebuild.json)
+cover E01 through O05. E00's build evidence is in the session archive.
+
+Use the [command sheet](../research/mcu/experiment-commands.md) for
 exact build paths and capture durations, which are **12–90 s after power-on**
 depending on workload. The essential pass is E00–E17 then R01–R04. After
 E00 passes, keep **r02/r03** on the current image for E03, E07, E17 and

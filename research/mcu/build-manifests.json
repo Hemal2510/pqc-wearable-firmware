@@ -1,0 +1,913 @@
+[
+  {
+    "experiment": "E00",
+    "run": "r02",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 0,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op0-n30-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "095cd7b1d0e12a84c77711fd44a19bd16be59085fb42910e19ab58d8713e5c89",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "544c666b5a408394da3ab87449dc3323b80fdc24eac59ff1eb258ae4daf0ea83",
+      "app-zephyr.elf": "71188c4a0d0b165c03f63e1a0eff50e227a8ac9ef7b3e2afd3d02c2a2631e429",
+      "app-compile_commands.json": "2e6e8030e67d97b71d15ae4663951a2993788cbbb56f75d2a16b7b5b463ba2f3"
+    }
+  },
+  {
+    "experiment": "E01",
+    "run": "r05",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 1,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op1-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "0d1380a3a00bc2761a15f82e20546d12ed8de7dea77002e10d636d75c39225a0",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "3705c58c332b921558a7bc4ddc79a1441fbf9ed777ded956aa11b6d57325d7a9",
+      "app-zephyr.elf": "e6fefbcf0093b169166429d3b94a83168f1c1cf1155592208351867cdc3eb70e",
+      "app-compile_commands.json": "1e759b61eaf23d4092f543b67f303126628da75f885a4ad0601de23146f5499a"
+    }
+  },
+  {
+    "experiment": "E01",
+    "run": "r07",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 1,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op1-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "0d1380a3a00bc2761a15f82e20546d12ed8de7dea77002e10d636d75c39225a0",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "3705c58c332b921558a7bc4ddc79a1441fbf9ed777ded956aa11b6d57325d7a9",
+      "app-zephyr.elf": "e6fefbcf0093b169166429d3b94a83168f1c1cf1155592208351867cdc3eb70e",
+      "app-compile_commands.json": "1e759b61eaf23d4092f543b67f303126628da75f885a4ad0601de23146f5499a"
+    }
+  },
+  {
+    "experiment": "E02",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 2,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op2-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "459eb7d8f5256841544bd257e5dd58a4cf7a8b5c5db7095555caeb08f116514d",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "e2ff403b630f7697744ea70f2d73bdc6512ecb730904b5c3215887bef5d808d6",
+      "app-zephyr.elf": "8092159372c0da8fcac3f3f6e6c31f4a5dbcbbd7d4e64def080852b31cc36bca",
+      "app-compile_commands.json": "cf73c2ebe808cd7320bf1f1e4644e0116828cf771c336465aed9201a0f5746ea"
+    }
+  },
+  {
+    "experiment": "E03",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 3,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op3-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "78b32e6a0241516fd2fec1f134ca3f0989ad66543825edeb191130ce3fb3ddfc",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "40a96d06a3812a239b512170ff519601883c0a026f19bd0723a4ae4d749e7d01",
+      "app-zephyr.elf": "45d951e4565a8695e456d1e7ac0f696962780e600fa647fa81c1ef27e340f85a",
+      "app-compile_commands.json": "d2a1faff3e85e3e1caca3e33042b72438f1170256fae270472a92e0a2b97382b"
+    }
+  },
+  {
+    "experiment": "E04",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 4,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op4-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "c375f412c1ea8321388352ec3b3a58248983c8e9ebace1a8ebf77aa245403d7f",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "a5d3e17c8088c6fa035bda7a1ccb1d13167af342287319929eb9ebf0c9a6feef",
+      "app-zephyr.elf": "4a1cd2ea1ea6ad215d36b1bca428bf4c57c729841ca90c959ac3d0e54829ded6",
+      "app-compile_commands.json": "82d0e061510b3cf42ccf048a02c2ed324d80f6d14eaaf3bd5a021d62f993f11e"
+    }
+  },
+  {
+    "experiment": "E05",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 5,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op5-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "bccc8a8d4c140dee812ec674c6197836d08404080f306b1f655d31adbe60d3e1",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "292222a516ebf7371c6b1b5122cdfea56b573c7379e0fe71339e0ac2a1f26800",
+      "app-zephyr.elf": "59cc0bff048cfda41b6f42e5770f8c4bb761f13ff06392ea39af097b250e0b20",
+      "app-compile_commands.json": "8d193ceaed1627d0345c82b021b93bc72733e1d9873b2e4ce273ff498d5a2d8c"
+    }
+  },
+  {
+    "experiment": "E06",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 6,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op6-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "1ab1262e2201a7648a9c394b345868a8b3cea497571ffe65834570e135d1302a",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "0c7f93b14c4433d48818efa1d7a21db24cd420bedec9c8dc92bd71856a6c1cd3",
+      "app-zephyr.elf": "bf1edc3510f39a66e27a15bb6547ddb60317f4c8fa9877019bacbc0e6287456f",
+      "app-compile_commands.json": "727d83ef37da9f89a0e6354356e40efd451456b6ec8a8d1a9ad332486d5db347"
+    }
+  },
+  {
+    "experiment": "E07",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 7,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op7-n150-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "f2c0cbcd5a31c899b82ac7db48b2aeae92ecc7dd4ae510ab4fcaa013b6f6cf3a",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "99b6d66b179af290702f5c927866ecfd294c3e94dd4b3ead69fc604dd6fc5075",
+      "app-zephyr.elf": "1ab77c45337046527919c0f2b7ec24e2acc2ee52835ff16d8352be2b6a8b411d",
+      "app-compile_commands.json": "851b37e33eb0b26e9aea185013c1dfb72d93a3011fabf7664a40943044285b67"
+    }
+  },
+  {
+    "experiment": "E08",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 8,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op8-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "d0330d295a4f125a033b8540f0733dda5cbb87e4a28af6d85cfd15e1ecb6163c",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "8992000761a662e8c9ee66b2da8ded6083da3257578a4b6aeb918d5d0823ffb0",
+      "app-zephyr.elf": "a83c98417e104fda2523cc2480bc30728187ea7376eceee3abb0690c27552681",
+      "app-compile_commands.json": "9e3992858abba0e2b2f8386bf323ce4371e28a385edc463e13c6a394373ddb54"
+    }
+  },
+  {
+    "experiment": "E08",
+    "run": "r02",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 8,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op8-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "d0330d295a4f125a033b8540f0733dda5cbb87e4a28af6d85cfd15e1ecb6163c",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "8992000761a662e8c9ee66b2da8ded6083da3257578a4b6aeb918d5d0823ffb0",
+      "app-zephyr.elf": "a83c98417e104fda2523cc2480bc30728187ea7376eceee3abb0690c27552681",
+      "app-compile_commands.json": "9e3992858abba0e2b2f8386bf323ce4371e28a385edc463e13c6a394373ddb54"
+    }
+  },
+  {
+    "experiment": "E09",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 9,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op9-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "3b309d21fec7f84cfc5bad2503d6473c2a1054cbf8361bae8a144d6ac6613a7c",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "66c45af1d57fbea2735d77b78c0ef99403ca3bf793fb0c7ca20240e7937991e9",
+      "app-zephyr.elf": "0f7b4f34e8cfbea9cd3db99ca54b9765788ee0d8c56c28468c97831fee9adde0",
+      "app-compile_commands.json": "a8b17f7a06f1a62aa276f2ae60dd3538075cd69c1b6b2261867b8bef8b5756fa"
+    }
+  },
+  {
+    "experiment": "E10",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 10,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op10-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "498bf0b480fa957a00a4ddc19775130ce6dcc74218f0c6103649f0d31217b8e5",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "97d96ac00f228c7de4e6a1201083fb8db53a4e329eb7998bf2b38201a3afefc5",
+      "app-zephyr.elf": "d82d356de1097933a9732c00048358707987952d5c7b5d15f4b5fdc8d5b6132e",
+      "app-compile_commands.json": "f3ec4f66a4e215b26b3751f275b0696e3fe963aeb1d615599f0764394389aa17"
+    }
+  },
+  {
+    "experiment": "E11",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 11,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op11-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "1c73cc9ce69906343d84892e5d2f2ed49515de1f166839ad8ba8f28427f9094c",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "0bcd6b70da9f49b802d5b075f4c4d47a7ca02cabcff98b59b9dee6ae8d34310c",
+      "app-zephyr.elf": "711a4a12b222dab250339706a52ed6f7231cc747033d2338fdd852b34011474a",
+      "app-compile_commands.json": "991c606979967a3aabe4bed8ee89f1fc10bbd6652e2a7d8d6f9ecf33fa8059a4"
+    }
+  },
+  {
+    "experiment": "E12",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 12,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op12-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "ddccbd05828d23b09f5d995c28896571317513045260cd7898621fc4f77f9d17",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "3ea1ee539fa0142159a1d66a507e87ce48001e6a0f5493c8f2353cfec4c5f5cb",
+      "app-zephyr.elf": "cbc58956df9d04ef64642703b720f52c7acd9703b28d4dc0dcafd572092275ad",
+      "app-compile_commands.json": "9b8ef5f7351923dea93866b61c07463a44dc1ba23701daa743e01157d9cccef6"
+    }
+  },
+  {
+    "experiment": "E13",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 13,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op13-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "357cd42704509c7bb51eb56d82a17606682c96b79cace7f8f35053b8f8b9a6d7",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "b933b0ff7a1419bec07f9f9a641ede35b407c0e44d1d09f4b5bb2c735bce4af2",
+      "app-zephyr.elf": "eb6295fa3ae44fed5696368da29d90a5f0ec27628a00a3618c9be9e2c6c7f245",
+      "app-compile_commands.json": "b7d5874e47fe8f16c8c2ac17afca0f5ae0a8705089ddf4d6c086d7fb42768835"
+    }
+  },
+  {
+    "experiment": "E14",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 14,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op14-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "10c8d41aca39623f589b0cfed7e8865d060bafd3d7d49009d29cef2e87b8a444",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "66afe113b54086f965b8cb41eb8ada9cd1377ecb4c2acbbb5e5b0beb370a3a3f",
+      "app-zephyr.elf": "69bd098d0e14b624b564714f497a74d4f73449a419708c834bd9965094699cad",
+      "app-compile_commands.json": "0db6652a88518e53ff57217983536d5929ac49542f50faf528855259a2c5e68d"
+    }
+  },
+  {
+    "experiment": "E15",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 15,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op15-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "f49c82a41e29aacb4e82a2f84a683d166d4338978c8e37d64ccf3093771d7bd6",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "77efcc83449cc4251a99dd8aebc3e12c82771ed0f06b1bf4ac5f2af605cee93a",
+      "app-zephyr.elf": "c59b39798a603afbc15d4706051a1a4fd3d7a5e96b142a316e2503d623cbf1ec",
+      "app-compile_commands.json": "8c47fb06bd6ec6d883fcc4afabdc2d70d2f299e990d08950645bfadb870b5126"
+    }
+  },
+  {
+    "experiment": "E16",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "resident-kem",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 16,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "resident-mlkem.conf",
+        "crypto-isolated.conf",
+        "resident-kem-op16-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "76058d20bfc758e9864df11af6d4ef3235f864b68f2822db619e5d557cc5c8cf",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "0f787d4cda4482c5d91fd705018ccbaf80dfa740d3efc3e67133f47734d28e34",
+      "app-zephyr.elf": "c5ce654728908156b8d7b6ac63cdc8af7b34746589996c0e12831276e9ce6766",
+      "app-compile_commands.json": "d514ab8ec2d295f969857318108c00d76901d18ec36a760a282dbae5afb4bc30"
+    }
+  },
+  {
+    "experiment": "E17",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "primitive",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 17,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-isolated.conf",
+        "primitive-op17-n75-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "0ad5cc91e81f8832ff06c5385dd772822f3d9437881e4763b7400ade5c0ee161",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "2f5cef4e1309b25c4905315d732254bcbe0fb9cf9c2dbb66bc5d854712fa954d",
+      "app-zephyr.elf": "069c9ffe5cfe45b97f4776ba598478cc5abc6859d34c31b3e0a92327a8d9d4b5",
+      "app-compile_commands.json": "56294e74227e9d1a396b468a17487e0fdd63f670d409e4455b0d88ef4fc88a05"
+    }
+  },
+  {
+    "experiment": "O01",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "thumb2",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 3,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-thumb2.conf",
+        "crypto-isolated.conf",
+        "thumb2-op3-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "a9231835222075346c7b7703f92297f86cf27265bbd2158bcc9fc7db667e85bb",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "55645063223833596d128868bbba5d5d231895846f3a640f82224da5d94f2390",
+      "app-zephyr.elf": "ce485d0148fa98890b7efc54e19be7ef0472e1474e38f2c108dbbd84882e185b",
+      "app-compile_commands.json": "a26dbb4ba751ed341cf003eec0dd4f93925e218e30c36e57e345ea617ab1eb3b"
+    }
+  },
+  {
+    "experiment": "O02",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "cpu128",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 3,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-128mhz.conf",
+        "crypto-isolated.conf",
+        "cpu128-op3-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "99d1191eaa5876a0db34fa67ac8c2927ed224759eb7b96d79a1db274afa597b7",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "69562dc183f270dc5e7c665b4a952173ba040a6a0dff4ba3078dab3f484e3ec9",
+      "app-zephyr.elf": "668c86d5a2a4f076c1e2edf1869902de35b82014f134b6d67990d171d7653bbf",
+      "app-compile_commands.json": "8b378411431b06db80c673f6ad5bfea1f7c58346ea5c4389f05666bbfd91108f"
+    }
+  },
+  {
+    "experiment": "O03",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "speed",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 3,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-speed.conf",
+        "crypto-isolated.conf",
+        "speed-op3-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "71fb1176849901a5265896dff930526c5b708fd522b2bc13a6e9d5790c9f1ceb",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "50ea196bc34ae9a9a7bd8acb48ecd764810be962c09d3c375ff5ce4f36c29c67",
+      "app-zephyr.elf": "704320b5ce1befa5db22b1e814a01140033767efefc050f7fbca36e791b3b33d",
+      "app-compile_commands.json": "4f9f8bf66885d654c6bafc5d881028ccb5242254098d943f91eff888052ff0ab"
+    }
+  },
+  {
+    "experiment": "O04",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "lto-control",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 3,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-lto-control.conf",
+        "crypto-isolated.conf",
+        "lto-control-op3-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "d881100d7690a5415baf279547eeaa50e7e95931cc087b2c355928ccd366ac2f",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "2d8d2f1b5bc2ca483b8fd15549fc0b28dd5176d62c1d6d1e0614d119898d7b2c",
+      "app-zephyr.elf": "e91bd650547f3a69299682b85317591ab718f68d485416c3a9f1c2e72b07b8a8",
+      "app-compile_commands.json": "3f2e699fdaf37df0e80847cfed8438b710b2a4ca4bdec685fc444a90012e73d1"
+    }
+  },
+  {
+    "experiment": "O05",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "lto",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 3,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "crypto-lto-control.conf",
+        "crypto-lto.conf",
+        "crypto-isolated.conf",
+        "lto-op3-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "7eef04a688cab5d334eb0dfa1ccfa00df7db4031076b1d15585853b5ce3c3387",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "61a284154e5b0e96ed3d4d34e48b1075fb551e3dae3380ac09d310350dbf6785",
+      "app-zephyr.elf": "f334cdb7d4807811d2ecb6a2d140f7d38ce11cf2a67e331819612a83bca1d288",
+      "app-compile_commands.json": "df13bfca26de2e177421dffed0236134f21ef81b04cba785babbce43569555f7"
+    }
+  },
+  {
+    "experiment": "R01",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "kem-library",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 3,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "mlkem-library-cache.conf",
+        "crypto-isolated.conf",
+        "kem-library-op3-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "ed7a0049e0841a98176a60d537c949824c4bd290a0df5d705b1f599c81dc8ae1",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "0788df126aed6e763d142008c09ee6a11921b061cdc95c8d590da32ea77a2a5d",
+      "app-zephyr.elf": "59ec0074cec3b135556749cdae144e06e9e91edb688d3c0f17c46f7241ed05a9",
+      "app-compile_commands.json": "e3c899c31ad1ab4d40364e00821c22f2e3cf178cb061b7f1dc127d50b370b056"
+    }
+  },
+  {
+    "experiment": "R02",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "resident-kem",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 3,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "resident-mlkem.conf",
+        "crypto-isolated.conf",
+        "resident-kem-op3-n60-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "53618c8c0d34c254073ea86e1fbd5d5ef0d734d5c630e550f57563a31bc82646",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "7dfe7e1b1e4f04859e8ac6f0c9a281401235212e915af57e3833c0a0a66cc38e",
+      "app-zephyr.elf": "b04763e2102723ad82a74c3de640ca99967b34076e590b8f70606707a888d4de",
+      "app-compile_commands.json": "4afc5da94f8834908fa0abfa262ef802ad4194173ca3be9b1ef3871dd56c3fab"
+    }
+  },
+  {
+    "experiment": "R03",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "resident-dsa",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 7,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "resident-mldsa.conf",
+        "crypto-isolated.conf",
+        "resident-dsa-op7-n150-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "cc263797378664442f33c7c00eddab7bcc2e2b3708be8f110f94d920ba7813ab",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "f55417814d02da52ebf31c8aac38e112e784d6a34781504709a0a8df839ee40e",
+      "app-zephyr.elf": "a29d20e6042b3ba8b3c50eb215122782c8d28f04cc8b39cbd53d110b9619aef0",
+      "app-compile_commands.json": "55f6d5d1d553ebee95a061e9a7ae9ce7fa62af580fe944878037aa8897853ca3"
+    }
+  },
+  {
+    "experiment": "R04",
+    "run": "r01",
+    "revisions": {
+      "firmware": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "wolfssl": null
+    },
+    "wolfssl_source_sha256": "0dcca57772ca992a3bb72e5cb89df7fcc43e21243f588e04be036a69fa799ce2",
+    "profile": {
+      "controller_free": true,
+      "report_seconds": 2,
+      "profile": "resident-both",
+      "diagnostic": false,
+      "firmware_commit": "2d280e9e51c3efe08383a8eaaa54e91ecaaa4fb0",
+      "tracked_source_dirty": false,
+      "operation": 17,
+      "fragments": [
+        "measurement.conf",
+        "low-power.conf",
+        "resident-mlkem.conf",
+        "resident-mldsa.conf",
+        "crypto-isolated.conf",
+        "resident-both-op17-n75-w0-idle100.conf"
+      ]
+    },
+    "artifacts": {
+      "app-config": "76699c90b6d89d4d71b3b6b92b7b4f5a5133acceb74f53bd23a35187fceebc3c",
+      "app-zephyr.dts": "86d0072ad456bedbb7e70fa1bb119904d500b312e434fee4f292cacd700b0b36",
+      "app-zephyr.map": "3eadc8c783a6eb607126934816e6488329af74a751aae04e8b13a5c8c609536f",
+      "app-zephyr.elf": "0f221d9017e44e30d1a3461c94a52093383586109f15f263f4f3fb7cbb526e04",
+      "app-compile_commands.json": "51ea8aae9729149783c5d8270278e1f0d890403c00a2a64ac30972d129f49910"
+    }
+  }
+]
