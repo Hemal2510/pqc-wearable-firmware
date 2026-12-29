@@ -81,3 +81,18 @@ app/build*/
 
 app/server/server_keys.json
 app/server/server_state.json
+
+# Local analysis and application state
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.env
+.env.local
+*.ppk2
+raw.csv
+*.jsonl
+/app/server/server_keys.json
+/app/server/server_state.json
+/app/server/server_state.json.sqlite3*
+/gateway-state/
