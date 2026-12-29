@@ -88,3 +88,11 @@ app/server/server_state.json
 
 __pycache__/
 /gateway-state/
+
+# Local Python cache and gateway state
+__pycache__/
+*.py[cod]
+.venv/
+.env
+*.jsonl
+/gateway-state/
