@@ -26,6 +26,16 @@ directories. Supply the matching wolfSSL tree and verify it against the
 [published fingerprint and build manifests](../research/mcu/README.md).
 The capture driver requires a build with no tracked source differences.
 
+The measured wolfSSL tree is reproducible from the public revision below.
+Run these commands from the firmware checkout. Keep an existing matching
+dependency in place if it already matches the per-file hashes.
+
+```powershell
+git init wolfssl
+git -C wolfssl -c core.autocrlf=false fetch --depth 1 https://github.com/wolfSSL/wolfssl.git dd6da70d395a0cb26446326f329678fe3bfb212c
+git -C wolfssl -c core.autocrlf=false checkout --detach FETCH_HEAD
+```
+
 ## 1. Wire and qualify the measurement setup
 
 1. With all supplies disconnected, identify the DK's PCA10095 revision and
